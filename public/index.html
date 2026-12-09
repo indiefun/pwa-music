@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111216">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="家庭音乐播放器">
+  <title>家听</title>
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="topline">
+      <div class="brand"><img src="/icon-192.png" width="40" height="40" alt=""><span>家听</span></div>
+      <button type="button" class="text-button" id="logout" hidden>退出</button>
+    </div>
+  </header>
+  <section id="gate" class="gate" hidden aria-labelledby="gate-title">
+    <h1 id="gate-title">登录家听</h1>
+    <form id="login-form">
+      <label for="password">家庭口令</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit" class="primary">进入</button>
+      <p id="login-status" class="status" role="status"></p>
+    </form>
+  </section>
+  <main id="app" class="layout" hidden>
+    <section class="discovery" aria-labelledby="search-title">
+      <div class="hero">
+        <div class="record" aria-hidden="true"><span></span></div>
+        <div class="hero-content">
+          <h1 id="search-title">搜索音乐</h1>
+          <form role="search" id="search-form" class="search-form">
+            <label class="sr-only" for="query">歌名或歌手</label>
+            <input type="search" id="query" placeholder="输入歌名或歌手" maxlength="100" required enterkeyhint="search" autocomplete="off">
+            <button type="submit" class="primary">搜索</button>
+          </form>
+        </div>
+      </div>
+      <div class="results-head">
+        <h2>搜索结果</h2>
+        <label class="sr-only" for="source">选择音源</label>
+        <select id="source"><option value="">全部音源</option></select>
+      </div>
+      <p id="search-status" class="status" role="status">输入歌名或歌手开始搜索。</p>
+      <ul id="results" class="tracks"></ul>
+    </section>
+    <aside id="playing-panel" class="panel" aria-labelledby="playing-title">
+      <div class="panel-head"><h2 id="playing-title">正在播放</h2><button id="close-panel" class="text-button" type="button">收起</button></div>
+      <div class="artwork" id="artwork"><img src="/icon-512.png" alt=""></div>
+      <h3 id="current-title">还没有播放</h3>
+      <p id="current-artist" class="artist">从搜索结果中选择一首歌曲。</p>
+      <details id="lyrics-box" class="lyrics" hidden>
+        <summary>歌词</summary>
+        <div id="lyrics" class="lyric-lines"></div>
+      </details>
+      <div class="queue-head"><h2>播放队列</h2><span id="queue-count"></span></div>
+      <p id="queue-empty" class="status">点按歌曲右侧的「＋」加入队列。</p>
+      <ul id="queue" class="tracks"></ul>
+    </aside>
+    <footer class="transport" aria-label="播放器">
+      <button type="button" id="open-panel" class="transport-track" aria-controls="playing-panel" aria-expanded="false">
+        <img src="/icon-192.png" alt="" width="44" height="44" id="transport-cover">
+        <span><strong id="transport-title">还没有播放</strong><small id="transport-artist">播放队列</small></span>
+        <span class="expand-mark" aria-hidden="true">⌃</span>
+      </button>
+      <div class="controls">
+        <button id="previous" type="button" class="step" aria-label="上一首" disabled><span class="skip-icon" aria-hidden="true"></span></button>
+        <button id="play" type="button" class="play" aria-label="播放" disabled><span class="play-icon" aria-hidden="true"></span></button>
+        <button id="next" type="button" class="step" aria-label="下一首" disabled><span class="skip-icon" aria-hidden="true"></span></button>
+      </div>
+      <div class="scrubber">
+        <span class="time" id="elapsed">0:00</span>
+        <input type="range" id="progress" min="0" max="1000" value="0" aria-label="播放进度" disabled>
+        <span class="time" id="duration">0:00</span>
+      </div>
+    </footer>
+    <p id="player-status" class="player-status" role="status" hidden></p>
+    <audio id="audio" preload="metadata"></audio>
+  </main>
+  <noscript>请开启 JavaScript 后使用家听。</noscript>
+</body>
+</html>

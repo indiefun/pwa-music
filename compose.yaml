@@ -1,0 +1,21 @@
+services:
+  music-app:
+    build: .
+    restart: unless-stopped
+    environment:
+      HOME_MUSIC_PASSWORD: ${HOME_MUSIC_PASSWORD:?Set HOME_MUSIC_PASSWORD in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      MUSIC_API_URL: http://go-music-api:8080
+      MUSIC_SOURCES: ${MUSIC_SOURCES:-netease,qq,kuwo,kugou}
+    ports:
+      - "127.0.0.1:${MUSIC_APP_PORT:-3000}:3000"
+    depends_on:
+      - go-music-api
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+  go-music-api:
+    image: ${MUSIC_API_IMAGE:-guohuiyuan/go-music-api:1.0.2@sha256:67828bcff940e55c7bf4ed7db66cd3ae09292fd24b8da4fb813b5c7a5e1a21e3}
+    restart: unless-stopped
