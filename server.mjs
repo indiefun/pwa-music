@@ -370,7 +370,7 @@ async function recommendedTracks(req, res, url) {
   });
 }
 
-async function search(req, res, url, user) {
+async function search(req, res, url, userId) {
   const q = (url.searchParams.get('q') || '').trim();
   const selected = url.searchParams.get('source');
   if (!q || q.length > 100 || /^https?:\/\//i.test(q)) return json(res, 400, { error: '请输入 1–100 字的歌名或歌手。' });
@@ -393,11 +393,11 @@ async function search(req, res, url, user) {
     for (const group of grouped) if (group[i] && songs.length < 60) songs.push(group[i]);
   }
   db.prepare(`INSERT INTO search_history (user_id, query, last_searched_at) VALUES (?, ?, ?)
-    ON CONFLICT(user_id, query) DO UPDATE SET last_searched_at = excluded.last_searched_at`)
-    .run(user.id, q.slice(0, 100), Date.now());
-  db.prepare(`DELETE FROM search_history WHERE user_id = ? AND query NOT IN
-    (SELECT query FROM search_history WHERE user_id = ? ORDER BY last_searched_at DESC LIMIT 20)`)
-    .run(user.id, user.id);
+    ON CONFLICT(user_id, query) DO UPDATE SET query = excluded.query, last_searched_at = excluded.last_searched_at`)
+    .run(userId, q, Date.now());
+  db.prepare(`DELETE FROM search_history WHERE user_id = ? AND rowid NOT IN
+    (SELECT rowid FROM search_history WHERE user_id = ? ORDER BY last_searched_at DESC, rowid DESC LIMIT 20)`)
+    .run(userId, userId);
   return json(res, 200, { songs });
 }
 
@@ -465,8 +465,7 @@ function getLibrary(userId) {
     WHERE user_id = ? ORDER BY last_played_at DESC LIMIT 100`).all(userId)
     .map(row => ({ song: songFromRow(row), lastPlayedAt: row.last_played_at, playCount: row.play_count }))
     .filter(row => row.song);
-  const searches = db.prepare('SELECT query, last_searched_at FROM search_history WHERE user_id = ? ORDER BY last_searched_at DESC').all(userId);
-  return { favorites, playlists, history, searches };
+  return { favorites, playlists, history };
 }
 
 function requireUser(req, res, admin = false) {
@@ -506,7 +505,16 @@ async function handleApi(req, res, url) {
   if (!user) return;
   if (isGet && route === '/api/session') return json(res, 200, { user, sources });
   if (isGet && route === '/api/library') return json(res, 200, getLibrary(user.id));
-  if (isGet && route === '/api/search') return await search(req, res, url, user);
+  if (isGet && route === '/api/search') return await search(req, res, url, user.id);
+  if (isGet && route === '/api/search-history') {
+    const searches = db.prepare(`SELECT query FROM search_history WHERE user_id = ?
+      ORDER BY last_searched_at DESC, rowid DESC LIMIT 20`).all(user.id);
+    return json(res, 200, { searches: searches.map(item => item.query) });
+  }
+  if (req.method === 'DELETE' && route === '/api/search-history') {
+    db.prepare('DELETE FROM search_history WHERE user_id = ?').run(user.id);
+    return json(res, 200, { ok: true });
+  }
   if (isGet && route === '/api/recommendations') return await recommendations(res, url);
   if (isGet && route === '/api/recommendations/tracks') return await recommendedTracks(req, res, url);
 
@@ -591,10 +599,6 @@ async function handleApi(req, res, url) {
   }
   if (route === '/api/history' && req.method === 'DELETE') {
     db.prepare('DELETE FROM listening_history WHERE user_id = ?').run(user.id);
-    return json(res, 200, { ok: true });
-  }
-  if (route === '/api/search-history' && req.method === 'DELETE') {
-    db.prepare('DELETE FROM search_history WHERE user_id = ?').run(user.id);
     return json(res, 200, { ok: true });
   }
   if (route === '/api/account/password' && req.method === 'POST') {

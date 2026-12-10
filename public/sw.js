@@ -1,4 +1,4 @@
-const CACHE = 'home-music-shell-v3';
+const CACHE = 'home-music-shell-v12';
 const SHELL = ['/', '/style.css', '/app.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', event => {
