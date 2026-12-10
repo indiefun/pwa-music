@@ -1,4 +1,4 @@
-const CACHE = 'home-music-shell-v1';
+const CACHE = 'home-music-shell-v3';
 const SHELL = ['/', '/style.css', '/app.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', event => {
@@ -13,6 +13,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !SHELL.includes(url.pathname)) return;
-  event.respondWith(fetch(event.request).catch(() => caches.match(url.pathname)));
+  const route = url.pathname;
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || (!SHELL.includes(route) && route !== '/player')) return;
+  event.respondWith(fetch(event.request).catch(() => caches.match(route === '/player' ? '/' : route)));
 });

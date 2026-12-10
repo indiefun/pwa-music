@@ -18,20 +18,70 @@
   <header class="masthead">
     <div class="topline">
       <div class="brand"><img src="/icon-192.png" width="40" height="40" alt=""><span>家听</span></div>
-      <button type="button" class="text-button" id="logout" hidden>退出</button>
+      <div class="header-actions" id="header-actions" hidden>
+        <span id="account-name" class="account-name"></span>
+        <span id="account-role" class="account-role"></span>
+        <button type="button" class="text-button" id="change-password">改密码</button>
+        <button type="button" class="text-button" id="logout">退出</button>
+      </div>
     </div>
   </header>
-  <section id="gate" class="gate" hidden aria-labelledby="gate-title">
-    <h1 id="gate-title">登录家听</h1>
-    <form id="login-form">
-      <label for="password">家庭口令</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required>
-      <button type="submit" class="primary">进入</button>
-      <p id="login-status" class="status" role="status"></p>
-    </form>
-  </section>
+  <main id="home" class="home" hidden>
+    <section id="home-intro" class="home-intro">
+      <h1 id="home-title">家听</h1>
+      <p>在线听歌，收藏喜欢的音乐。</p>
+      <button type="button" class="primary" id="open-login">登录</button>
+      <p id="home-status" class="status" role="status" hidden></p>
+    </section>
+    <section id="gate" class="gate" hidden aria-labelledby="gate-title">
+      <h1 id="gate-title">登录家听</h1>
+      <form id="login-form">
+        <label for="username">账户名</label>
+        <input id="username" name="username" autocomplete="username" maxlength="48" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="primary">进入</button>
+        <p id="login-status" class="status" role="status"></p>
+      </form>
+      <button id="show-register" class="text-button register-toggle" type="button" hidden>创建账户</button>
+      <form id="register-form" hidden>
+        <label for="register-username">账户名</label>
+        <input id="register-username" autocomplete="username" required maxlength="48">
+        <label for="register-password">密码，至少 8 个字符</label>
+        <input id="register-password" type="password" autocomplete="new-password" required minlength="8">
+        <button type="submit" class="primary">注册并进入</button>
+        <button id="cancel-register" type="button" class="text-button">返回登录</button>
+        <p id="register-status" class="status" role="status"></p>
+      </form>
+      <button type="button" class="text-button" id="back-home">返回首页</button>
+    </section>
+  </main>
   <main id="app" class="layout" hidden>
-    <section class="discovery" aria-labelledby="search-title">
+    <nav class="app-nav" aria-label="主导航">
+      <button type="button" class="nav-button selected" data-view="discover-view" aria-current="page">发现</button>
+      <button type="button" class="nav-button" data-view="search-view">搜索</button>
+      <button type="button" class="nav-button" data-view="library-view">我的音乐</button>
+      <button type="button" class="nav-button" id="admin-nav" data-view="admin-view" hidden>管理后台</button>
+    </nav>
+    <section id="discover-view" class="discover-page" aria-label="发现">
+      <div id="recommendations-overview">
+        <div class="page-title-row">
+          <h1 id="discover-title">推荐歌单</h1>
+          <button type="button" id="refresh-recommendations" class="text-button">换一批</button>
+        </div>
+        <ul id="recommendations" class="recommendation-grid"></ul>
+      </div>
+      <section id="recommendation-detail" hidden aria-labelledby="recommendation-title">
+        <button type="button" id="recommendation-back" class="text-button">返回推荐歌单</button>
+        <div class="page-title-row recommendation-heading">
+          <h2 id="recommendation-title"></h2>
+          <button type="button" id="play-recommendation" class="primary small-primary" disabled>播放全部</button>
+        </div>
+      </section>
+      <p id="recommendation-status" class="status" role="status"></p>
+      <ul id="recommendation-tracks" class="tracks" hidden></ul>
+    </section>
+    <section id="search-view" class="discovery" hidden aria-labelledby="search-title">
       <div class="hero">
         <div class="record" aria-hidden="true"><span></span></div>
         <div class="hero-content">
@@ -51,18 +101,80 @@
       <p id="search-status" class="status" role="status">输入歌名或歌手开始搜索。</p>
       <ul id="results" class="tracks"></ul>
     </section>
+    <section id="library-view" class="library-page" hidden aria-labelledby="library-title">
+      <div class="page-title-row"><h1 id="library-title">我的音乐</h1></div>
+      <div class="library-tabs" role="tablist" aria-label="音乐收藏">
+        <button type="button" class="library-tab selected" data-library-tab="favorites">收藏</button>
+        <button type="button" class="library-tab" data-library-tab="playlists">歌单</button>
+        <button type="button" class="library-tab" data-library-tab="history">最近播放</button>
+        <button type="button" class="library-tab" data-library-tab="searches">搜索记录</button>
+      </div>
+      <section id="favorites-tab" class="library-section">
+        <ul id="favorites-list" class="tracks"></ul>
+        <p id="favorites-empty" class="status">收藏的歌曲会显示在这里。</p>
+      </section>
+      <section id="playlists-tab" class="library-section" hidden>
+        <div class="page-title-row"><h2>我的歌单</h2><button id="create-playlist" class="primary small-primary" type="button">新建歌单</button></div>
+        <ul id="playlists-list" class="playlist-list"></ul>
+        <p id="playlists-empty" class="status">创建歌单后，可以把搜索结果加入歌单。</p>
+        <div id="playlist-detail" class="playlist-detail" hidden>
+          <div class="page-title-row"><h2 id="playlist-title"></h2><div class="inline-actions"><button id="rename-playlist" type="button" class="text-button">重命名</button><button id="delete-playlist" type="button" class="text-button">删除</button></div></div>
+          <ul id="playlist-tracks" class="tracks"></ul>
+          <p id="playlist-empty" class="status">这个歌单还是空的。</p>
+        </div>
+      </section>
+      <section id="history-tab" class="library-section" hidden>
+        <div class="page-title-row"><h2>最近播放</h2><button id="clear-history" type="button" class="text-button">清空</button></div>
+        <ul id="history-list" class="tracks"></ul>
+        <p id="history-empty" class="status">播放过的歌曲会显示在这里。</p>
+      </section>
+      <section id="searches-tab" class="library-section" hidden>
+        <div class="page-title-row"><h2>搜索记录</h2><button id="clear-searches" type="button" class="text-button">清空</button></div>
+        <ul id="searches-list" class="searches-list"></ul>
+        <p id="searches-empty" class="status">搜索记录会显示在这里。</p>
+      </section>
+    </section>
+    <section id="admin-view" class="admin-page" hidden aria-labelledby="admin-title">
+      <h1 id="admin-title">系统管理</h1>
+      <section class="admin-card">
+        <h2>系统设置</h2>
+        <label class="check-row"><input id="registration-enabled" type="checkbox"><span>开放新用户注册</span></label>
+        <p class="status">默认关闭。开放后，登录页会显示创建账户入口。</p>
+      </section>
+      <section class="admin-card">
+        <h2>创建账户</h2>
+        <form id="create-user-form" class="admin-form">
+          <label for="new-username">账户名</label><input id="new-username" required maxlength="48" autocomplete="off">
+          <label for="new-password">初始密码，至少 8 个字符</label><input id="new-password" type="password" required minlength="8" autocomplete="new-password">
+          <label for="new-role">权限</label><select id="new-role"><option value="user">普通用户</option><option value="admin">系统管理员</option></select>
+          <button class="primary" type="submit">创建账户</button>
+          <p id="admin-status" class="status" role="status"></p>
+        </form>
+      </section>
+      <section class="admin-card">
+        <h2>账户列表</h2>
+        <ul id="users-list" class="users-list"></ul>
+      </section>
+    </section>
     <aside id="playing-panel" class="panel" aria-labelledby="playing-title">
       <div class="panel-head"><h2 id="playing-title">正在播放</h2><button id="close-panel" class="text-button" type="button">收起</button></div>
       <div class="artwork" id="artwork"><img src="/icon-512.png" alt=""></div>
       <h3 id="current-title">还没有播放</h3>
-      <p id="current-artist" class="artist">从搜索结果中选择一首歌曲。</p>
+      <p id="current-artist" class="artist">选择一首歌开始播放。</p>
       <details id="lyrics-box" class="lyrics" hidden>
         <summary>歌词</summary>
         <div id="lyrics" class="lyric-lines"></div>
       </details>
-      <div class="queue-head"><h2>播放队列</h2><span id="queue-count"></span></div>
-      <p id="queue-empty" class="status">点按歌曲右侧的「＋」加入队列。</p>
+      <div class="queue-head"><h2>播放队列</h2><div class="queue-actions"><span id="queue-count"></span><button id="clear-queue" class="text-button" type="button" hidden>清空</button></div></div>
+      <p id="queue-empty" class="status">播放推荐歌单，或从歌曲列表选择下一首。</p>
       <ul id="queue" class="tracks"></ul>
+      <div class="playback-options">
+        <label for="repeat-mode">循环</label>
+        <select id="repeat-mode"><option value="off">关闭</option><option value="all">列表循环</option><option value="one">单曲循环</option></select>
+        <label class="check-row"><input id="shuffle-mode" type="checkbox"><span>随机播放</span></label>
+        <label for="sleep-timer">定时停止</label>
+        <select id="sleep-timer"><option value="0">关闭</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="45">45 分钟</option><option value="60">60 分钟</option><option value="track">当前歌曲结束</option></select>
+      </div>
     </aside>
     <footer class="transport" aria-label="播放器">
       <button type="button" id="open-panel" class="transport-track" aria-controls="playing-panel" aria-expanded="false">
@@ -84,6 +196,21 @@
     <p id="player-status" class="player-status" role="status" hidden></p>
     <audio id="audio" preload="metadata"></audio>
   </main>
+  <dialog id="playlist-dialog" class="playlist-dialog">
+    <form method="dialog"><div class="page-title-row"><h2>加入歌单</h2><button class="text-button" aria-label="关闭">关闭</button></div></form>
+    <ul id="playlist-picker-list" class="playlist-list"></ul>
+    <p id="playlist-picker-empty" class="status" hidden>还没有歌单，请先创建一个。</p>
+    <button id="dialog-create-playlist" class="primary small-primary" type="button">新建歌单</button>
+  </dialog>
+  <dialog id="password-dialog" class="playlist-dialog">
+    <form id="password-form" class="admin-form">
+      <div class="page-title-row"><h2>修改密码</h2><button type="button" id="close-password-dialog" class="text-button">关闭</button></div>
+      <label for="current-password">当前密码</label><input id="current-password" type="password" required autocomplete="current-password">
+      <label for="new-account-password">新密码，至少 8 个字符</label><input id="new-account-password" type="password" required minlength="8" autocomplete="new-password">
+      <button class="primary" type="submit">保存密码</button>
+      <p id="password-status" class="status" role="status"></p>
+    </form>
+  </dialog>
   <noscript>请开启 JavaScript 后使用家听。</noscript>
 </body>
 </html>

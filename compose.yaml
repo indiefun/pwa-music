@@ -3,10 +3,14 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      HOME_MUSIC_PASSWORD: ${HOME_MUSIC_PASSWORD:?Set HOME_MUSIC_PASSWORD in .env}
+      HOME_MUSIC_ADMIN_USERNAME: ${HOME_MUSIC_ADMIN_USERNAME:-admin}
+      HOME_MUSIC_ADMIN_PASSWORD: ${HOME_MUSIC_ADMIN_PASSWORD:-${HOME_MUSIC_PASSWORD:-}}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      MUSIC_DB_PATH: /data/music.sqlite
       MUSIC_API_URL: http://go-music-api:8080
       MUSIC_SOURCES: ${MUSIC_SOURCES:-netease,qq,kuwo,kugou}
+    volumes:
+      - music-data:/data
     ports:
       - "127.0.0.1:${MUSIC_APP_PORT:-3000}:3000"
     depends_on:
@@ -19,3 +23,6 @@ services:
   go-music-api:
     image: ${MUSIC_API_IMAGE:-guohuiyuan/go-music-api:1.0.2@sha256:67828bcff940e55c7bf4ed7db66cd3ae09292fd24b8da4fb813b5c7a5e1a21e3}
     restart: unless-stopped
+
+volumes:
+  music-data:
