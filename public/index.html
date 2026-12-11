@@ -11,20 +11,22 @@
   <link rel="icon" href="/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/assets/__SHELL_VERSION__/style.css">
+  <script src="/assets/__SHELL_VERSION__/app.js" defer></script>
 </head>
 <body>
-  <header class="masthead" id="guest-header" hidden>
+  <header class="masthead" id="guest-header">
     <div class="topline">
       <div class="brand"><img src="/icon-192.png" width="40" height="40" alt=""><span>家听</span></div>
+      <button type="button" class="text-button toolbar-action mobile-qr-button" aria-haspopup="dialog" aria-controls="mobile-qr-dialog">手机扫码</button>
     </div>
   </header>
-  <main id="home" class="home" hidden>
+  <main id="home" class="home">
     <section id="home-intro" class="home-intro">
       <h1 id="home-title">家听</h1>
       <p>在线听歌，收藏喜欢的音乐。</p>
-      <button type="button" class="primary" id="open-login">登录</button>
+      <p id="startup-status" class="status">正在加载… <a href="/">重新打开</a></p>
+      <button type="button" class="primary" id="open-login" hidden>登录</button>
       <p id="home-status" class="status" role="status" hidden></p>
     </section>
     <section id="gate" class="gate" hidden aria-labelledby="gate-title">
@@ -39,10 +41,13 @@
       </form>
       <button id="show-register" class="text-button register-toggle" type="button" hidden>创建账户</button>
       <form id="register-form" hidden>
+        <label for="register-invite">邀请码</label>
+        <input id="register-invite" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="27" aria-describedby="register-invite-help" required>
+        <p id="register-invite-help" class="status invite-help">请向管理员领取邀请码。</p>
         <label for="register-username">账户名</label>
         <input id="register-username" autocomplete="username" required maxlength="48">
         <label for="register-password">密码，至少 8 个字符</label>
-        <input id="register-password" type="password" autocomplete="new-password" required minlength="8">
+        <input id="register-password" type="password" autocomplete="new-password" required minlength="8" maxlength="256">
         <button type="submit" class="primary">注册并进入</button>
         <button id="cancel-register" type="button" class="text-button">返回登录</button>
         <p id="register-status" class="status" role="status"></p>
@@ -64,6 +69,7 @@
           <button type="button" id="page-back" class="icon-button" aria-label="返回" hidden><span class="back-icon" aria-hidden="true"></span></button>
           <h1 id="page-title" tabindex="-1">发现</h1>
           <button type="button" id="refresh-recommendations" class="text-button toolbar-action" hidden><span aria-hidden="true">↻</span> 换一批</button>
+          <button type="button" class="text-button toolbar-action mobile-qr-button" aria-haspopup="dialog" aria-controls="mobile-qr-dialog">手机扫码</button>
         </div>
       </header>
       <main id="app-content" class="app-content" tabindex="0" aria-labelledby="page-title">
@@ -126,7 +132,10 @@
               <p id="favorites-empty" class="status">暂无收藏。点按歌曲旁的爱心即可收藏。</p>
             </section>
             <section id="playlists-tab" class="library-section" hidden>
-              <div class="library-actions"><button id="create-playlist" class="primary small-primary" type="button">新建歌单</button></div>
+              <div class="library-actions">
+                <button id="import-playlist" class="text-button" type="button">导入歌单</button>
+                <button id="create-playlist" class="primary small-primary" type="button">新建歌单</button>
+              </div>
               <ul id="playlists-list" class="playlist-list"></ul>
               <p id="playlists-empty" class="status">暂无歌单。新建后即可添加歌曲。</p>
             </section>
@@ -145,16 +154,31 @@
             </section>
           </div>
           <section id="playlist-detail" hidden aria-labelledby="playlist-title">
-            <div class="playlist-hero">
+            <div id="personal-playlist-hero" class="playlist-hero">
               <div class="playlist-art playlist-art-placeholder" aria-hidden="true"><span class="nav-icon library-icon"></span></div>
               <div class="playlist-summary">
                 <h2 id="playlist-title"></h2>
                 <p id="playlist-meta"></p>
-                <div class="inline-actions">
-                  <button id="rename-playlist" type="button" class="text-button">重命名</button>
-                  <button id="delete-playlist" type="button" class="text-button destructive">删除歌单</button>
-                </div>
               </div>
+              <div id="playlist-actions" class="personal-playlist-actions">
+                <button id="play-playlist" type="button" class="primary small-primary"><span class="play-icon" aria-hidden="true"></span>播放全部</button>
+                <button id="edit-playlist" type="button" class="text-button playlist-secondary">编辑歌单</button>
+              </div>
+            </div>
+            <div id="playlist-edit-bar" class="playlist-edit-bar" hidden>
+              <h2>编辑歌单</h2>
+              <button id="cancel-playlist-edit" class="text-button" type="button">取消</button>
+              <button id="save-playlist-edit" class="primary small-primary" form="playlist-editor" type="submit" disabled>保存</button>
+              <p id="playlist-edit-status" class="status" role="status"></p>
+            </div>
+            <form id="playlist-editor" class="playlist-editor" hidden>
+              <label for="playlist-edit-name">歌单名称</label>
+              <input id="playlist-edit-name" maxlength="80" required>
+              <button id="delete-playlist" type="button" class="text-button destructive">删除歌单</button>
+            </form>
+            <div id="playlist-edit-tracks" class="page-title-row playlist-edit-tracks" hidden>
+              <h3>歌曲</h3>
+              <p id="playlist-edit-count" role="status"></p>
             </div>
             <ul id="playlist-tracks" class="tracks"></ul>
             <p id="playlist-empty" class="status">歌单为空。在歌曲旁点按「歌单」即可添加。</p>
@@ -174,8 +198,26 @@
           <div class="admin-controls">
             <section class="admin-card">
               <h2>系统设置</h2>
-              <label class="check-row"><input id="registration-enabled" type="checkbox" role="switch"><span>开放新用户注册</span></label>
-              <p class="status">开启后，登录页会显示「创建账户」。</p>
+              <label class="check-row"><input id="registration-enabled" type="checkbox" role="switch"><span>允许邀请码注册</span></label>
+              <p class="status">开启后，持有效邀请码的用户可以在登录页创建账户。</p>
+            </section>
+            <section class="admin-card">
+              <h2>邀请码</h2>
+              <form id="create-invite-form" class="admin-form">
+                <label for="invite-note">备注（选填）</label>
+                <input id="invite-note" maxlength="60" placeholder="例如要邀请的人">
+                <button class="primary" type="submit">生成邀请码</button>
+              </form>
+              <div id="new-invite" class="new-invite" hidden>
+                <label for="new-invite-code">新邀请码</label>
+                <div class="invite-code-row">
+                  <input id="new-invite-code" readonly spellcheck="false" autocomplete="off">
+                  <button id="copy-invite" type="button">复制</button>
+                </div>
+                <p class="status">完整邀请码只显示在这里。请复制后发给对方。</p>
+              </div>
+              <p id="invite-status" class="status" role="status"></p>
+              <ul id="invites-list" class="users-list" aria-label="已生成的邀请码"></ul>
             </section>
             <section class="admin-card">
               <h2>创建账户</h2>
@@ -252,6 +294,14 @@
     <p id="player-status" class="player-status" role="status" hidden></p>
     <audio id="audio" preload="metadata"></audio>
   </div>
+  <dialog id="mobile-qr-dialog" class="playlist-dialog mobile-qr-dialog" aria-labelledby="mobile-qr-title" data-public-origin="__PUBLIC_APP_ORIGIN__">
+    <form method="dialog">
+      <div class="page-title-row"><h2 id="mobile-qr-title">在手机上打开</h2><button class="text-button" autofocus>关闭</button></div>
+    </form>
+    <canvas id="mobile-qr-image" role="img" aria-label="打开家听的二维码" hidden></canvas>
+    <p id="mobile-qr-status" class="status" role="status"></p>
+    <a id="mobile-qr-link"></a>
+  </dialog>
   <dialog id="playlist-dialog" class="playlist-dialog" aria-labelledby="playlist-picker-title">
     <form method="dialog"><div class="page-title-row"><h2 id="playlist-picker-title">加入歌单</h2><button class="text-button">关闭</button></div></form>
     <ul id="playlist-picker-list" class="playlist-list"></ul>
@@ -265,6 +315,29 @@
       <input id="playlist-name" maxlength="80" required autofocus>
       <button class="primary" type="submit">保存</button>
       <p id="playlist-name-status" class="status" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="playlist-import-dialog" class="playlist-dialog" aria-labelledby="playlist-import-title">
+    <form id="playlist-import-form" class="admin-form">
+      <div class="page-title-row"><h2 id="playlist-import-title">导入歌单</h2><button type="button" id="close-playlist-import" class="text-button">取消</button></div>
+      <label for="playlist-import-link">歌单分享链接</label>
+      <input id="playlist-import-link" maxlength="2000" spellcheck="false" autocomplete="off" aria-describedby="playlist-import-sources" required autofocus>
+      <small id="playlist-import-sources" class="track-meta">支持网易云、QQ 音乐和咪咕的公开歌单。</small>
+      <label for="playlist-import-name">歌单名称（选填）</label>
+      <input id="playlist-import-name" maxlength="80" placeholder="默认使用原歌单名">
+      <button class="primary" type="submit">导入</button>
+      <p id="playlist-import-status" class="status" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="playlist-delete-dialog" class="playlist-dialog" aria-labelledby="playlist-delete-title" aria-describedby="playlist-delete-message">
+    <form id="playlist-delete-form" class="admin-form">
+      <h2 id="playlist-delete-title">删除歌单？</h2>
+      <p id="playlist-delete-message"></p>
+      <div class="playlist-delete-actions">
+        <button id="cancel-playlist-delete" type="button" class="text-button" autofocus>取消</button>
+        <button id="confirm-playlist-delete" type="submit" class="text-button destructive playlist-secondary">删除歌单</button>
+      </div>
+      <p id="playlist-delete-status" class="status" role="status"></p>
     </form>
   </dialog>
   <dialog id="password-dialog" class="playlist-dialog" aria-labelledby="password-title">

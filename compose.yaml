@@ -6,9 +6,12 @@ services:
       HOME_MUSIC_ADMIN_USERNAME: ${HOME_MUSIC_ADMIN_USERNAME:-admin}
       HOME_MUSIC_ADMIN_PASSWORD: ${HOME_MUSIC_ADMIN_PASSWORD:-${HOME_MUSIC_PASSWORD:-}}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-0}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       MUSIC_DB_PATH: /data/music.sqlite
       MUSIC_API_URL: http://go-music-api:8080
       MUSIC_SOURCES: ${MUSIC_SOURCES:-netease,qq,kuwo,kugou}
+      MUSIC_DIRECT_ORIGINS: ${MUSIC_DIRECT_ORIGINS:-}
     volumes:
       - music-data:/data
     ports:

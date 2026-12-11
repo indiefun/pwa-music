@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
 import { pipeline } from 'node:stream/promises';
 
 const passwordFromLegacyConfig = process.env.HOME_MUSIC_PASSWORD;
@@ -43,6 +44,24 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS registration_invites (
+    id INTEGER PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    code_hint TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_by INTEGER REFERENCES users(id),
+    used_at INTEGER,
+    revoked_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS registration_limits (
+    client_key TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS registration_limits_expiry ON registration_limits(expires_at);
   CREATE TABLE IF NOT EXISTS favorites (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     track_key TEXT NOT NULL,
@@ -102,6 +121,10 @@ function scryptHash(password, salt = randomBytes(16)) {
 
 async function createUser(username, password, role = 'user') {
   const credentials = await scryptHash(password);
+  return insertUser(username, credentials, role);
+}
+
+function insertUser(username, credentials, role = 'user') {
   const result = db.prepare(`
     INSERT INTO users (username, salt, password_hash, role, active, created_at)
     VALUES (?, ?, ?, ?, 1, ?)
@@ -126,9 +149,28 @@ const upstream = new URL(process.env.MUSIC_API_URL || 'http://127.0.0.1:8080');
 if (!['http:', 'https:'].includes(upstream.protocol)) throw new Error('MUSIC_API_URL must use HTTP or HTTPS.');
 const sources = [...new Set((process.env.MUSIC_SOURCES || 'netease,qq,kuwo,kugou').split(',').map(s => s.trim()).filter(s => /^[a-z0-9_]+$/.test(s)))];
 if (!sources.length) throw new Error('Set MUSIC_SOURCES to one or more source names.');
+const directAudioOrigins = new Set((process.env.MUSIC_DIRECT_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean));
+const directAudioSuffixes = [];
+for (const origin of directAudioOrigins) {
+  if (/^https:\/\/\*\.(?:[a-z0-9-]+\.)+[a-z0-9-]+$/.test(origin)) {
+    directAudioSuffixes.push(origin.slice('https://*'.length));
+    continue;
+  }
+  if (URL.parse(origin)?.protocol !== 'https:' || new URL(origin).origin !== origin) {
+    throw new Error('MUSIC_DIRECT_ORIGINS must contain HTTPS origins without paths or trailing slashes.');
+  }
+}
+const directAudio = directAudioOrigins.size > 0;
+const mediaPolicy = directAudio ? "media-src 'self' " + [...directAudioOrigins].join(' ') + '; ' : '';
 const secureCookie = process.env.COOKIE_SECURE === '1';
+const trustCloudflare = process.env.TRUST_CLOUDFLARE === '1';
+const configuredPublicUrl = URL.parse(process.env.PUBLIC_APP_URL || '');
+const publicAppOrigin = ['http:', 'https:'].includes(configuredPublicUrl?.protocol) ? configuredPublicUrl.origin : '';
 const cookieName = secureCookie ? '__Host-home_music' : 'home_music';
 const sessionAge = 30 * 24 * 60 * 60;
+const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
+const registrationWindow = 10 * 60 * 1000;
+const registrationAttemptLimit = 8;
 const recommendationBatchSize = 6;
 const recommendationLifetime = 10 * 60 * 1000;
 const recommendedTrackLimit = 100;
@@ -139,12 +181,27 @@ const publicAssets = new Map(await Promise.all(Object.entries({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/qrcode.mjs': ['vendor/qrcode.mjs', 'text/javascript; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon-180.png': ['icon-180.png', 'image/png'],
   '/icon-192.png': ['icon-192.png', 'image/png'],
   '/icon-512.png': ['icon-512.png', 'image/png'],
 }).map(async ([route, [file, type]]) => [route, { type, body: await readFile(new URL(`./public/${file}`, import.meta.url)) }])));
+const shellHash = createHash('sha256');
+for (const { body } of publicAssets.values()) shellHash.update(body);
+shellHash.update(publicAppOrigin);
+const shellVersion = shellHash.digest('hex').slice(0, 16);
+for (const route of ['/', '/sw.js']) {
+  const asset = publicAssets.get(route);
+  asset.body = Buffer.from(asset.body.toString('utf8').replaceAll('__SHELL_VERSION__', shellVersion)
+    .replaceAll('__PUBLIC_APP_ORIGIN__', encodeURIComponent(publicAppOrigin)));
+}
+for (const route of ['/style.css', '/app.js', '/qrcode.mjs']) {
+  publicAssets.set(`/assets/${shellVersion}${route}`, {
+    ...publicAssets.get(route), cacheControl: 'public, max-age=31536000, immutable',
+  });
+}
 
 function json(res, status, value) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -192,12 +249,16 @@ function sessionUser(req) {
   return { id: session.id, username: session.username, role: session.role };
 }
 
-function issueSession(userId, res) {
+function createSession(userId) {
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .run(hashToken(token), userId, now + sessionAge * 1000, now);
-  setSessionCookie(res, token, sessionAge);
+  return token;
+}
+
+function issueSession(userId, res) {
+  setSessionCookie(res, createSession(userId), sessionAge);
 }
 
 async function readJSON(req, limit = 65_536) {
@@ -277,24 +338,98 @@ async function login(req, res) {
   return json(res, 200, { user: { id: user.id, username: user.username, role: user.role } });
 }
 
+function registrationEnabled() {
+  return db.prepare("SELECT value FROM settings WHERE key = 'registration_enabled'").get()?.value === 'true';
+}
+
+function registrationClientKey(req) {
+  const forwarded = req.headers['cf-connecting-ip'];
+  const address = trustCloudflare && typeof forwarded === 'string' && isIP(forwarded)
+    ? forwarded : req.socket.remoteAddress;
+  if (isIP(address) !== 6) return sign('registration-ip', address || 'unknown');
+
+  const ipv6 = new URL('http://[' + address.split('%')[0] + ']/').hostname.slice(1, -1);
+  const mapped = ipv6.match(/^::ffff:([\da-f]+):([\da-f]+)$/);
+  if (mapped) {
+    const [high, low] = mapped.slice(1).map(part => parseInt(part, 16));
+    return sign('registration-ip', [high >> 8, high & 255, low >> 8, low & 255].join('.'));
+  }
+
+  // Group IPv6 privacy addresses from the same /64.
+  const [start, end] = ipv6.split('::');
+  const prefix = start ? start.split(':') : [];
+  if (end !== undefined) {
+    const suffix = end ? end.split(':') : [];
+    prefix.push(...Array(8 - prefix.length - suffix.length).fill('0'), ...suffix);
+  }
+  return sign('registration-ip', prefix.slice(0, 4).join(':'));
+}
+
+function registrationRetryAfter(req) {
+  const key = registrationClientKey(req);
+  const now = Date.now();
+  const accepted = db.prepare(`
+    INSERT INTO registration_limits (client_key, attempts, expires_at) VALUES (?, 1, ?)
+    ON CONFLICT(client_key) DO UPDATE SET
+      attempts = CASE WHEN expires_at <= ? THEN 1 ELSE attempts + 1 END,
+      expires_at = CASE WHEN expires_at <= ? THEN excluded.expires_at ELSE expires_at END
+    WHERE expires_at <= ? OR attempts < ?
+  `).run(key, now + registrationWindow, now, now, now, registrationAttemptLimit);
+  if (accepted.changes) return 0;
+  const limit = db.prepare('SELECT expires_at FROM registration_limits WHERE client_key = ?').get(key);
+  return Math.max(1, Math.ceil(((limit?.expires_at ?? now) - now) / 1000));
+}
+
+const availableInvite = db.prepare(`
+  SELECT id FROM registration_invites
+  WHERE code_hash = ? AND expires_at > ? AND used_at IS NULL AND revoked_at IS NULL
+`);
+const invalidInvite = { error: '邀请码无效、已使用或已过期，请向管理员获取新码。' };
+const registrationClosed = { error: '当前未开放注册。' };
+
 async function register(req, res) {
-  if (db.prepare("SELECT value FROM settings WHERE key = 'registration_enabled'").get()?.value !== 'true') {
-    return json(res, 403, { error: '当前未开放注册。' });
+  if (!registrationEnabled()) return json(res, 403, registrationClosed);
+  const retryAfter = registrationRetryAfter(req);
+  if (retryAfter) {
+    res.setHeader('Retry-After', retryAfter);
+    return json(res, 429, { error: `注册尝试过多，请在约 ${Math.ceil(retryAfter / 60)} 分钟后重试。` });
   }
   const body = await readJSON(req, 4096);
   const username = validUsername(body?.username);
   const supplied = typeof body?.password === 'string' ? body.password : '';
+  const code = typeof body?.inviteCode === 'string' ? body.inviteCode.trim().replaceAll('-', '').toLowerCase() : '';
   if (!username || supplied.length < 8 || supplied.length > 256) {
-    return json(res, 400, { error: '账户名不能为空，密码至少需要 8 个字符。' });
+    return json(res, 400, { error: '请填写账户名和 8 至 256 个字符的密码。' });
   }
+  if (!/^[a-f0-9]{24}$/.test(code)) return json(res, 400, invalidInvite);
+  const codeHash = hashToken(code);
+  if (!availableInvite.get(codeHash, Date.now())) return json(res, 400, invalidInvite);
+
+  const credentials = await scryptHash(supplied);
+  if (req.musicSignal.aborted) return;
+  let id, session;
+  db.exec('BEGIN IMMEDIATE');
   try {
-    const id = await createUser(username, supplied);
-    issueSession(id, res);
-    return json(res, 201, { user: { id, username, role: 'user' } });
+    const enabled = registrationEnabled();
+    const now = Date.now();
+    const invite = enabled && availableInvite.get(codeHash, now);
+    if (!invite) {
+      db.exec('ROLLBACK');
+      return enabled ? json(res, 400, invalidInvite) : json(res, 403, registrationClosed);
+    }
+    id = insertUser(username, credentials);
+    db.prepare('UPDATE registration_invites SET used_by = ?, used_at = ? WHERE id = ?').run(id, now, invite.id);
+    session = createSession(id);
+    db.exec('COMMIT');
   } catch (error) {
-    if (String(error.message).includes('UNIQUE constraint failed')) return json(res, 409, { error: '这个账户名已被使用。' });
+    db.exec('ROLLBACK');
+    if (String(error.message).includes('UNIQUE constraint failed: users.username')) {
+      return json(res, 409, { error: '这个账户名已被使用。' });
+    }
     throw error;
   }
+  setSessionCookie(res, session, sessionAge);
+  return json(res, 201, { user: { id, username, role: 'user' } });
 }
 
 async function upstreamJSON(url, signal) {
@@ -349,25 +484,203 @@ async function recommendations(res, url) {
   });
 }
 
+async function fetchPlaylistTracks(id, source, signal) {
+  const target = new URL('/api/v1/playlist/detail', upstream);
+  target.search = new URLSearchParams({ id, source });
+  const data = await upstreamJSON(target, signal);
+  if (!Array.isArray(data)) throw new Error('Invalid playlist tracks');
+  return data;
+}
+
+function mapPlaylistTracks(tracks, limit = Infinity) {
+  const songs = new Map();
+  for (const item of tracks) {
+    const song = mapSong(item, sources);
+    if (song && !songs.has(song.key)) songs.set(song.key, song);
+    if (songs.size >= limit) break;
+  }
+  return [...songs.values()];
+}
+
 async function recommendedTracks(req, res, url) {
   const token = unseal('playlist', url.searchParams.get('playlist') ?? '');
   if (token === null) return json(res, 400, { error: '歌单已失效，请重新打开推荐列表。' });
   const { id, source } = JSON.parse(Buffer.from(token, 'base64url').toString());
   if (!sources.includes(source)) return json(res, 400, { error: '这个歌单的音源未启用。' });
-  const target = new URL('/api/v1/playlist/detail', upstream);
-  target.search = new URLSearchParams({ id, source });
-  const data = await upstreamJSON(target, req.musicSignal);
-  if (!Array.isArray(data)) throw new Error('Invalid recommended playlist tracks');
-  const songs = new Map();
-  for (const item of data) {
-    const song = mapSong(item, sources);
-    if (song && !songs.has(song.key)) songs.set(song.key, song);
-    if (songs.size > recommendedTrackLimit) break;
-  }
+  const tracks = await fetchPlaylistTracks(id, source, req.musicSignal);
+  const songs = mapPlaylistTracks(tracks, recommendedTrackLimit + 1);
   return json(res, 200, {
-    songs: [...songs.values()].slice(0, recommendedTrackLimit),
-    truncated: songs.size > recommendedTrackLimit,
+    songs: songs.slice(0, recommendedTrackLimit),
+    truncated: songs.length > recommendedTrackLimit,
   });
+}
+
+function publicPlaylistLink(url) {
+  const page = url.hash.startsWith('#/') ? new URL(url.hash.slice(1), url.origin) : url;
+  const { hostname } = url;
+  let id, source, canonical;
+  if (['music.163.com', 'y.music.163.com'].includes(hostname) && /^\/(?:m\/)?playlist\/?$/.test(page.pathname)) {
+    id = page.searchParams.get('id') || url.searchParams.get('id');
+    source = 'netease';
+    canonical = `https://music.163.com/playlist?id=${id}`;
+  } else if (['y.qq.com', 'i.y.qq.com', 'i2.y.qq.com'].includes(hostname)) {
+    id = /^\/n\/ryqq\/playlist\/(\d+)\/?$/.exec(page.pathname)?.[1]
+      || /^\/n\/yqq\/playsquare\/(\d+)\.html$/.exec(page.pathname)?.[1];
+    if (/^\/n(?:2\/m\/share\/details\/taoge|3\/other\/pages\/details\/playlist)\.html$/.test(page.pathname)) {
+      id = page.searchParams.get('id') || page.searchParams.get('disstid');
+    }
+    source = 'qq';
+    canonical = `https://y.qq.com/n/ryqq/playlist/${id}`;
+  } else if (hostname === 'music.migu.cn' && /^\/(?:v5\/)?playlist\/?$/.test(page.pathname)) {
+    id = page.searchParams.get('playlistId') || url.searchParams.get('playlistId');
+    source = 'migu';
+    canonical = `https://music.migu.cn/v5/#/playlist?playlistId=${id}&playlistType=ordinary`;
+  }
+  return /^\d{1,24}$/.test(id ?? '') ? { id, source, canonical } : null;
+}
+
+async function resolvePlaylistLink(value, signal) {
+  const address = text(value, 2000).match(/https?:\/\/[^\s<>"'，。！？；、）】]+/i)?.[0];
+  let url = URL.parse(address ?? '');
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  for (let redirects = 0; url && redirects <= 4; redirects++) {
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return null;
+    const playlist = publicPlaylistLink(url);
+    if (playlist) return playlist;
+    const neteaseShort = url.hostname === '163cn.tv' && /^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname);
+    const qqShort = (url.hostname === 'y.qq.com' || /^c[1-9]?\.y\.qq\.com$/.test(url.hostname))
+      && url.pathname === '/base/fcgi-bin/u';
+    if (!neteaseShort && !qqShort) return null;
+    url.protocol = 'https:';
+    const response = await fetch(url, { redirect: 'manual', signal: timeout });
+    await response.body?.cancel();
+    const location = response.headers.get('location');
+    if (!location || response.status < 300 || response.status >= 400) return null;
+    url = URL.parse(location, url);
+  }
+  return null;
+}
+
+function insertPlaylist(userId, name, songs = []) {
+  const now = Date.now();
+  db.exec('BEGIN');
+  try {
+    const playlist = db.prepare('INSERT INTO playlists (user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(userId, name, now, now);
+    const id = Number(playlist.lastInsertRowid);
+    if (songs.length) {
+      const insert = db.prepare('INSERT INTO playlist_tracks (playlist_id, position, track_key, song_json, added_at) VALUES (?, ?, ?, ?, ?)');
+      songs.forEach((song, position) => insert.run(id, position, song.key, JSON.stringify(song), now));
+    }
+    db.exec('COMMIT');
+    return { id, name };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+async function importPlaylist(req, res, user) {
+  const body = await readJSON(req, 8192);
+  let playlist;
+  try {
+    playlist = await resolvePlaylistLink(body?.link, req.musicSignal);
+  } catch {
+    return json(res, 502, { error: '暂时无法打开分享链接，请重试或粘贴浏览器中的歌单地址。' });
+  }
+  if (!playlist) return json(res, 400, { error: '请输入网易云、QQ 音乐或咪咕的公开歌单链接。' });
+  const { id, source, canonical } = playlist;
+  if (!sources.includes(source)) return json(res, 400, { error: '这个歌单的音源未启用。' });
+  const target = new URL('/api/v1/music/search', upstream);
+  target.search = new URLSearchParams({ q: canonical, type: 'playlist', sources: source });
+  let metadata, tracks;
+  try {
+    const data = await upstreamJSON(target, req.musicSignal);
+    metadata = data.playlists?.find(item => item.id === id && item.source === source);
+    if (!metadata) return json(res, 422, { error: '读不到这个歌单，请确认链接有效且歌单可以公开访问。' });
+    tracks = await fetchPlaylistTracks(id, source, req.musicSignal);
+  } catch {
+    return json(res, 502, { error: '暂时无法读取歌单，请确认歌单可以公开访问后重试。' });
+  }
+  if (req.musicSignal.aborted) return;
+  const name = text(body?.name, 80) || text(metadata.name, 80) || '导入的歌单';
+  const songs = mapPlaylistTracks(tracks);
+  if (!songs.length) return json(res, 422, { error: '这个歌单没有可导入的歌曲。' });
+  const reported = Number(metadata.track_count);
+  const skipped = Math.max(tracks.length, Number.isSafeInteger(reported) ? reported : 0) - songs.length;
+  try {
+    return json(res, 201, { ...insertPlaylist(user.id, name, songs), count: songs.length, skipped });
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE constraint failed: playlists.')) {
+      return json(res, 409, { error: '你已有同名歌单，请填写一个新名称后导入。' });
+    }
+    throw error;
+  }
+}
+
+async function fetchSongs(q, allowedSources, signal) {
+  const target = new URL('/api/v1/music/search', upstream);
+  target.searchParams.set('q', q);
+  target.searchParams.set('type', 'song');
+  for (const source of allowedSources) target.searchParams.append('sources', source);
+  const data = await upstreamJSON(target, signal);
+  if (data.songs != null && !Array.isArray(data.songs)) throw new Error('Invalid song list');
+  const unique = new Map();
+  for (const raw of data.songs || []) {
+    const song = mapSong(raw, allowedSources);
+    if (song && !unique.has(song.key)) unique.set(song.key, song);
+  }
+  return [...unique.values()];
+}
+
+function normalizeTrackLabel(value) {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeTrackArtists(value) {
+  return normalizeTrackLabel(value).split(/\s*(?:\/|、|;|&|\bfeat\.?\s+)\s*/).map(artist => artist
+    .replace(/^八三夭\s*[乐樂][团團]$/, '八三夭')).sort().join('/');
+}
+
+const shortEdition = /(?:[（(][^）)]*(?:片段|试听|試聽|铃声|鈴聲|\bpreview\b)[^）)]*[）)])$/i;
+
+async function playbackAlternatives(req, res) {
+  const { song: submitted } = await readJSON(req, 16_384) ?? {};
+  const song = normalizeSavedSong(submitted);
+  if (!song) return json(res, 400, { error: '歌曲信息无效。' });
+  const { duration } = JSON.parse(Buffer.from(unseal('track', song.token), 'base64url').toString());
+  const title = normalizeTrackLabel(song.name);
+  const artists = normalizeTrackArtists(song.artist);
+  const allowedSources = sources.filter(source => source !== song.source && !['bilibili', 'spotify'].includes(source));
+  if (!allowedSources.length || title === '未知歌曲' || !artists || artists === '未知歌手' || /https?:\/\//i.test(`${song.name} ${song.artist}`)) {
+    return json(res, 200, { songs: [] });
+  }
+  const knownDuration = duration > 60 || shortEdition.test(song.name);
+  const tolerance = Math.max(6, Math.min(12, duration * 0.045));
+  const queries = [...new Set([text(`${song.name} ${song.artist}`, 100), text(song.name, 100)])];
+  const candidates = new Map();
+  const timeout = AbortSignal.any([req.musicSignal, AbortSignal.timeout(8500)]);
+  for (const query of queries) {
+    if (timeout.aborted) break;
+    try {
+      const results = await fetchSongs(query, allowedSources, timeout);
+      for (const match of results) {
+        if (normalizeTrackLabel(match.name) !== title || normalizeTrackArtists(match.artist) !== artists || match.preview || !match.duration) continue;
+        if (knownDuration ? Math.abs(duration - match.duration) > tolerance : match.duration <= 60) continue;
+        candidates.set(match.key, match);
+      }
+      if (candidates.size) break;
+    } catch { /* Try the next search term while the request is still active. */ }
+  }
+  const sorted = [...candidates.values()].sort((a, b) =>
+    Number(b.source === 'migu') - Number(a.source === 'migu') ||
+    (knownDuration ? Math.abs(a.duration - duration) - Math.abs(b.duration - duration) : 0));
+  const usedSources = new Set();
+  const first = [], remaining = [];
+  for (const match of sorted) {
+    (usedSources.has(match.source) ? remaining : first).push(match);
+    usedSources.add(match.source);
+  }
+  return json(res, 200, { songs: [...first, ...remaining].slice(0, 5) });
 }
 
 async function search(req, res, url, userId) {
@@ -376,18 +689,8 @@ async function search(req, res, url, userId) {
   if (!q || q.length > 100 || /^https?:\/\//i.test(q)) return json(res, 400, { error: '请输入 1–100 字的歌名或歌手。' });
   if (selected && !sources.includes(selected)) return json(res, 400, { error: '不支持这个音源。' });
   const allowedSources = selected ? [selected] : sources;
-  const target = new URL('/api/v1/music/search', upstream);
-  target.searchParams.set('q', q);
-  target.searchParams.set('type', 'song');
-  for (const source of allowedSources) target.searchParams.append('sources', source);
-  const data = await upstreamJSON(target, req.musicSignal);
-  if (data.songs != null && !Array.isArray(data.songs)) throw new Error('Invalid song list');
-  const unique = new Map();
-  for (const raw of data.songs || []) {
-    const song = mapSong(raw, allowedSources);
-    if (song && !unique.has(song.key)) unique.set(song.key, song);
-  }
-  const grouped = allowedSources.map(source => [...unique.values()].filter(song => song.source === source));
+  const unique = await fetchSongs(q, allowedSources, req.musicSignal);
+  const grouped = allowedSources.map(source => unique.filter(song => song.source === source));
   const songs = [];
   for (let i = 0; songs.length < 60 && grouped.some(group => i < group.length); i++) {
     for (const group of grouped) if (group[i] && songs.length < 60) songs.push(group[i]);
@@ -413,6 +716,23 @@ function trackURL(path, token) {
   if (track.extra) target.searchParams.set('extra', JSON.stringify(track.extra));
   if (path.endsWith('/stream')) target.searchParams.set('quality', 'standard');
   return target;
+}
+
+async function redirectDirectAudio(req, res, target) {
+  target.pathname = '/api/v1/music/url';
+  try {
+    const signal = AbortSignal.any([req.musicSignal, AbortSignal.timeout(3000)]);
+    const data = await upstreamJSON(target, signal);
+    const audioUrl = typeof data.url === 'string' ? URL.parse(data.url) : null;
+    if (audioUrl?.protocol === 'http:') audioUrl.protocol = 'https:';
+    if (audioUrl?.protocol === 'https:' && !audioUrl.username && !audioUrl.password &&
+        (directAudioOrigins.has(audioUrl.origin) ||
+          (!audioUrl.port && directAudioSuffixes.some(suffix => audioUrl.hostname.endsWith(suffix))))) {
+      res.writeHead(307, { Location: audioUrl.href, 'Cache-Control': 'private, no-store' });
+      return res.end();
+    }
+  } catch { /* The player can continue to the next source. */ }
+  if (!req.musicSignal.aborted) return json(res, 404, { error: '当前音源无法直连。' });
 }
 
 function streamAudio(req, res, target) {
@@ -491,7 +811,7 @@ async function handleApi(req, res, url) {
     }
   }
   if (isGet && route === '/api/public-config') {
-    return json(res, 200, { registrationEnabled: db.prepare("SELECT value FROM settings WHERE key = 'registration_enabled'").get()?.value === 'true' });
+    return json(res, 200, { registrationEnabled: registrationEnabled() });
   }
   if (req.method === 'POST' && ['/api/login', '/api/register', '/api/logout'].includes(route)) {
     if (route === '/api/login') return await login(req, res);
@@ -503,9 +823,10 @@ async function handleApi(req, res, url) {
   }
   const user = requireUser(req, res, route.startsWith('/api/admin/'));
   if (!user) return;
-  if (isGet && route === '/api/session') return json(res, 200, { user, sources });
+  if (isGet && route === '/api/session') return json(res, 200, { user, sources, directAudio });
   if (isGet && route === '/api/library') return json(res, 200, getLibrary(user.id));
   if (isGet && route === '/api/search') return await search(req, res, url, user.id);
+  if (route === '/api/playback/alternatives' && req.method === 'POST') return await playbackAlternatives(req, res);
   if (isGet && route === '/api/search-history') {
     const searches = db.prepare(`SELECT query FROM search_history WHERE user_id = ?
       ORDER BY last_searched_at DESC, rowid DESC LIMIT 20`).all(user.id);
@@ -531,14 +852,13 @@ async function handleApi(req, res, url) {
     db.prepare('DELETE FROM favorites WHERE user_id = ? AND track_key = ?').run(user.id, text(body?.key, 700));
     return json(res, 200, { ok: true });
   }
+  if (route === '/api/playlists/import' && req.method === 'POST') return await importPlaylist(req, res, user);
   if (route === '/api/playlists' && req.method === 'POST') {
     const body = await readJSON(req);
     const name = text(body?.name, 80);
     if (!name) return json(res, 400, { error: '歌单名称不能为空。' });
     try {
-      const now = Date.now();
-      const result = db.prepare('INSERT INTO playlists (user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(user.id, name, now, now);
-      return json(res, 201, { id: Number(result.lastInsertRowid), name });
+      return json(res, 201, insertPlaylist(user.id, name));
     } catch (error) {
       if (String(error.message).includes('UNIQUE constraint failed')) return json(res, 409, { error: '你已经创建了同名歌单。' });
       throw error;
@@ -550,13 +870,26 @@ async function handleApi(req, res, url) {
     const ownsPlaylist = db.prepare('SELECT id FROM playlists WHERE id = ? AND user_id = ?').get(playlistId, user.id);
     if (!ownsPlaylist) return json(res, 404, { error: '歌单不存在。' });
     if (!playlistMatch[2] && req.method === 'PATCH') {
-      const body = await readJSON(req);
-      const name = text(body?.name, 80);
-      if (!name) return json(res, 400, { error: '歌单名称不能为空。' });
+      const body = await readJSON(req, 1_048_576);
+      const name = body?.name === undefined ? null : text(body.name, 80);
+      const removed = body?.removeTracks ?? [];
+      if (name === '') return json(res, 400, { error: '歌单名称不能为空。' });
+      if (!Array.isArray(removed) || removed.some(key => typeof key !== 'string' || !key || key.length > 700)) {
+        return json(res, 400, { error: '要移除的歌曲信息无效。' });
+      }
+      if (name === null && !removed.length) return json(res, 400, { error: '没有可保存的更改。' });
+      db.exec('BEGIN');
       try {
-        db.prepare('UPDATE playlists SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(name, Date.now(), playlistId, user.id);
-        return json(res, 200, { ok: true });
+        const update = db.prepare('UPDATE playlists SET name = COALESCE(?, name), updated_at = ? WHERE id = ? AND user_id = ?')
+          .run(name, Date.now(), playlistId, user.id);
+        if (update.changes && removed.length) {
+          const remove = db.prepare('DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_key = ?');
+          for (const key of new Set(removed)) remove.run(playlistId, key);
+        }
+        db.exec('COMMIT');
+        return update.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: '歌单不存在。' });
       } catch (error) {
+        db.exec('ROLLBACK');
         if (String(error.message).includes('UNIQUE constraint failed')) return json(res, 409, { error: '你已经创建了同名歌单。' });
         throw error;
       }
@@ -617,13 +950,45 @@ async function handleApi(req, res, url) {
   }
 
   if (route === '/api/admin/settings' && req.method === 'GET') {
-    return json(res, 200, { registrationEnabled: db.prepare("SELECT value FROM settings WHERE key = 'registration_enabled'").get()?.value === 'true' });
+    return json(res, 200, { registrationEnabled: registrationEnabled() });
   }
   if (route === '/api/admin/settings' && req.method === 'PUT') {
     const body = await readJSON(req, 4096);
     const value = body?.registrationEnabled ? 'true' : 'false';
     db.prepare("UPDATE settings SET value = ? WHERE key = 'registration_enabled'").run(value);
     return json(res, 200, { registrationEnabled: value === 'true' });
+  }
+  if (route === '/api/admin/invites' && isGet) {
+    const invites = db.prepare(`
+      SELECT i.id, i.code_hint AS hint, i.note, i.expires_at AS expiresAt, u.username AS usedBy,
+        CASE WHEN i.used_at IS NOT NULL THEN 'used'
+             WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+             WHEN i.expires_at <= ? THEN 'expired'
+             ELSE 'active' END AS status
+      FROM registration_invites i LEFT JOIN users u ON u.id = i.used_by
+      ORDER BY (status = 'active') DESC, i.id DESC
+    `).all(Date.now());
+    return json(res, 200, { invites });
+  }
+  if (route === '/api/admin/invites' && req.method === 'POST') {
+    const body = await readJSON(req, 1024);
+    const code = randomBytes(12).toString('hex');
+    const now = Date.now();
+    const expiresAt = now + inviteLifetime;
+    const invite = db.prepare(`
+      INSERT INTO registration_invites (code_hash, code_hint, note, created_by, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(hashToken(code), code.slice(-6).toUpperCase(), text(body?.note, 60), user.id, now, expiresAt);
+    return json(res, 201, { id: Number(invite.lastInsertRowid), code: code.toUpperCase().match(/.{6}/g).join('-'), expiresAt });
+  }
+  const inviteMatch = route.match(/^\/api\/admin\/invites\/(\d+)$/);
+  if (inviteMatch && req.method === 'DELETE') {
+    const now = Date.now();
+    const result = db.prepare(`
+      UPDATE registration_invites SET revoked_at = ?
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+    `).run(now, Number(inviteMatch[1]), now);
+    return result.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: '该邀请码已不可用。' });
   }
   if (route === '/api/admin/users' && isGet) {
     const users = db.prepare('SELECT id, username, role, active, created_at FROM users ORDER BY id').all();
@@ -675,7 +1040,13 @@ async function handleApi(req, res, url) {
   if (route === '/api/stream' || route === '/api/lyrics') {
     const target = trackURL(route === '/api/stream' ? '/api/v1/music/stream' : '/api/v1/music/lyric', url.searchParams.get('track') ?? '');
     if (!target) return json(res, 400, { error: '曲目已失效，请重新搜索。' });
-    if (route === '/api/stream') return streamAudio(req, res, target);
+    if (route === '/api/stream') {
+      if (isGet && url.searchParams.get('direct') === '1') {
+        if (directAudio) return await redirectDirectAudio(req, res, target);
+        return json(res, 404, { error: '当前未启用音源直连。' });
+      }
+      return streamAudio(req, res, target);
+    }
     const lyrics = await upstreamJSON(target, req.musicSignal);
     return json(res, 200, { lyric: text(lyrics.lyric, 65_000) });
   }
@@ -688,7 +1059,8 @@ const server = createServer(async (req, res) => {
   res.once('close', () => controller.abort());
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; " + mediaPolicy +
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     const url = new URL(req.url, 'http://localhost');
     const route = url.pathname;
@@ -704,7 +1076,8 @@ const server = createServer(async (req, res) => {
       }
       const asset = publicAssets.get(isPage ? '/' : route);
       if (asset) {
-        res.writeHead(200, { 'Content-Type': asset.type, 'Content-Length': asset.body.length, 'Cache-Control': isPage ? 'no-store' : 'no-cache' });
+        const cacheControl = isPage || route === '/sw.js' ? 'no-store' : (asset.cacheControl || 'no-cache');
+        res.writeHead(200, { 'Content-Type': asset.type, 'Content-Length': asset.body.length, 'Cache-Control': cacheControl });
         return res.end(isGet ? asset.body : undefined);
       }
     }
@@ -719,6 +1092,7 @@ const server = createServer(async (req, res) => {
 });
 
 setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now()), 60 * 60 * 1000).unref();
+setInterval(() => db.prepare('DELETE FROM registration_limits WHERE expires_at <= ?').run(Date.now()), 60_000).unref();
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0', () => {
   console.log(`Home Music is listening on port ${server.address().port}`);
 });
