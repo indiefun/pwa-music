@@ -11,6 +11,7 @@ const playerPanels = {
 let activePlayerPanel;
 const icon = '/icon-192.png';
 const sourceLabels = { netease: '网易云', qq: 'QQ 音乐', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', soda: '汽水', apple: 'Apple Music', spotify: 'Spotify', jamendo: 'Jamendo', bilibili: 'B 站' };
+const sourceMarks = { netease: '云', qq: 'QQ', kuwo: '我', kugou: '狗', migu: '咪', soda: '汽', apple: 'AM', spotify: 'SP', jamendo: 'J', bilibili: 'B' };
 const roleLabels = { admin: '系统管理员', user: '普通用户' };
 const queue = [];
 let recommendationRun;
@@ -36,7 +37,7 @@ let libraryData = { favorites: [], playlists: [], history: [] };
 let libraryRequest = 0;
 let favoriteKeys = new Set();
 let currentScreen;
-let songForPlaylist = null;
+let playlistPick = null;
 let playlistEdit;
 let registrationEnabled = false;
 let displayedSearchGroups = [];
@@ -104,7 +105,7 @@ function showGate(message = '') {
   clearPlayer();
   currentUser = null;
   currentScreen = null;
-  songForPlaylist = null;
+  playlistPick = null;
   playlistEdit = undefined;
   libraryData = { favorites: [], playlists: [], history: [] };
   setLibraryTab('favorites');
@@ -286,22 +287,35 @@ function actionButton(label, accessibleName, className, handler) {
   return button;
 }
 
-function updateFavoriteButton(button) {
-  const { trackKey, trackName } = button.dataset;
-  const saved = favoriteKeys.has(trackKey);
-  button.textContent = saved ? '♥' : '♡';
-  button.setAttribute('aria-label', `${saved ? '取消收藏' : '收藏'}《${trackName}》`);
+function trackIconButton(mark, tooltip, accessibleName, className, handler) {
+  const button = actionButton('', accessibleName, `track-icon-button ${className}`, handler);
+  const symbol = document.createElement('span');
+  symbol.className = 'track-action-mark';
+  symbol.setAttribute('aria-hidden', 'true');
+  symbol.textContent = mark;
+  button.append(symbol);
+  button.dataset.tooltip = tooltip;
+  return button;
 }
 
-function trackActions(song, kind) {
-  const favorite = actionButton('', '', 'favorite-track', () => toggleFavorite(song));
+function updateFavoriteButton(button) {
+  const saved = favoriteKeys.has(button.dataset.trackKey);
+  button.firstElementChild.textContent = saved ? '♥' : '♡';
+  button.dataset.tooltip = saved ? '取消收藏' : '收藏';
+  button.setAttribute('aria-pressed', String(saved));
+}
+
+function trackActions(song, playlistId) {
+  const actions = document.createElement('div');
+  actions.className = 'track-actions';
+  const favorite = trackIconButton('', '收藏', `收藏《${song.name}》`, 'favorite-track', () => toggleFavorite(song));
   favorite.dataset.trackKey = song.key;
-  favorite.dataset.trackName = song.name;
   updateFavoriteButton(favorite);
-  const playlist = actionButton('歌单', `将《${song.name}》加入歌单`, 'playlist-track', () => openPlaylistPicker(song));
-  if (kind === 'favorite') return [favorite, playlist];
-  const next = actionButton('下一首', `将《${song.name}》设为下一首`, 'next-track', () => insertNext(song));
-  return [favorite, next, playlist];
+  const next = trackIconButton('', '设为下一首', `将《${song.name}》设为下一首`, 'next-track', () => insertNext(song));
+  const label = playlistId ? '加入其他歌单' : '加入歌单';
+  const playlist = trackIconButton('', label, `将《${song.name}》${label}`, 'playlist-track', () => openPlaylistPicker(song, playlistId));
+  actions.append(favorite, next, playlist);
+  return actions;
 }
 
 function trackIdentity(song, nameText, metaText) {
@@ -334,36 +348,37 @@ function trackMetadata(song) {
   return [song.artist, song.album, sourceLabels[song.source] || song.source, song.preview ? '试听' : ''].filter(Boolean).join(' · ');
 }
 
-function trackRow(song, kind, index = -1) {
+function trackRow(song, { queueIndex: index, playlistId } = {}) {
   const item = document.createElement('li');
   item.className = 'track';
-  if (kind === 'queue' && index === currentIndex) item.classList.add('active');
-  item.append(trackPlayButton(song, song.name, trackMetadata(song), () => {
-    if (kind === 'queue') playAt(index);
-    else playAt(enqueue(song));
-  }));
-
-  if (kind === 'queue') {
-    item.draggable = true;
-    item.dataset.queueIndex = String(index);
-    item.addEventListener('dragstart', event => {
-      event.dataTransfer.setData('text/plain', String(index));
-      event.dataTransfer.effectAllowed = 'move';
-      item.classList.add('dragging');
-    });
-    item.addEventListener('dragend', () => item.classList.remove('dragging'));
-    item.addEventListener('dragover', event => event.preventDefault());
-    item.addEventListener('drop', event => {
-      event.preventDefault();
-      moveQueueItem(Number(event.dataTransfer.getData('text/plain')), index);
-    });
-    item.append(actionButton('↑', `将《${song.name}》上移`, 'move-track', () => moveQueueItem(index, index - 1)));
-    item.append(actionButton('↓', `将《${song.name}》下移`, 'move-track', () => moveQueueItem(index, index + 1)));
-    item.append(actionButton('×', `从队列移除《${song.name}》`, 'remove-track', () => removeQueueItem(index)));
+  if (index === undefined) {
+    item.append(trackPlayButton(song, song.name, trackMetadata(song), () => playAt(enqueue(song))), trackActions(song, playlistId));
     return item;
   }
 
-  if (kind !== 'playlist') item.append(...trackActions(song, kind));
+  if (index === currentIndex) item.classList.add('active');
+  item.append(trackPlayButton(song, song.name, trackMetadata(song), () => playAt(index)), trackActions(song));
+  item.draggable = true;
+  item.dataset.queueIndex = String(index);
+  item.addEventListener('dragstart', event => {
+    event.dataTransfer.setData('text/plain', String(index));
+    event.dataTransfer.effectAllowed = 'move';
+    item.classList.add('dragging');
+  });
+  item.addEventListener('dragend', () => item.classList.remove('dragging'));
+  item.addEventListener('dragover', event => event.preventDefault());
+  item.addEventListener('drop', event => {
+    event.preventDefault();
+    moveQueueItem(Number(event.dataTransfer.getData('text/plain')), index);
+  });
+  const order = document.createElement('div');
+  order.className = 'track-actions queue-order';
+  order.append(
+    trackIconButton('↑', '上移', `将《${song.name}》上移`, 'move-track', () => moveQueueItem(index, index - 1)),
+    trackIconButton('↓', '下移', `将《${song.name}》下移`, 'move-track', () => moveQueueItem(index, index + 1)),
+    trackIconButton('×', '从队列移除', `从队列移除《${song.name}》`, 'remove-track', () => removeQueueItem(index)),
+  );
+  item.append(order);
   return item;
 }
 
@@ -405,62 +420,25 @@ function searchVersionPriority({ song, version, short }) {
   return (song.preview || short ? 4 : 0) + (alternate ? 2 : 0) + (song.source === 'migu' ? 0 : 1);
 }
 
-function searchVersionRow({ song, version, short }, title) {
-  const row = document.createElement('li');
-  row.className = 'track search-version';
-  const source = sourceLabels[song.source] || song.source;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'track-main track-label';
-  button.setAttribute('aria-label', `播放《${song.name}》，${source}${song.album ? `，${song.album}` : ''}`);
-  const name = document.createElement('strong');
-  name.className = 'track-name';
-  name.textContent = source;
-  const meta = document.createElement('small');
-  meta.className = 'track-meta';
-  const album = normalizeSearchLabel(song.album) !== normalizeSearchLabel(title) ? song.album : '';
-  meta.textContent = [version, album, song.duration ? formatTime(song.duration) : '', song.preview ? '试听' : short ? '短版本' : ''].filter(Boolean).join(' · ');
-  button.append(name, meta);
-  button.addEventListener('click', () => playAt(enqueue(song)));
-  row.append(button, ...trackActions(song, 'result'));
-  return row;
-}
-
-function searchResultRow(versions, index) {
-  if (versions.length === 1) return trackRow(versions[0].song, 'result');
+function searchResultRow(versions) {
   const ordered = [...versions].sort((a, b) => searchVersionPriority(a) - searchVersionPriority(b));
   const { song, title } = ordered[0];
-  const sources = new Set(ordered.map(entry => entry.song.source));
   const item = document.createElement('li');
-  item.className = 'search-result';
-  const main = document.createElement('div');
-  main.className = 'track search-result-main';
-  const list = document.createElement('ul');
-  list.className = 'tracks search-versions';
-  list.id = `search-versions-${index}`;
-  list.hidden = true;
-  const label = sources.size > 1 ? `${sources.size} 个音源` : `${ordered.length} 个版本`;
-  const toggle = trackPlayButton(song, title, song.artist, () => {
-    list.hidden = !list.hidden;
-    toggle.setAttribute('aria-expanded', String(!list.hidden));
-  });
-  const badge = document.createElement('span');
-  badge.className = 'search-versions-toggle';
-  badge.textContent = label;
-  const arrow = document.createElement('span');
-  arrow.className = 'chevron';
-  arrow.setAttribute('aria-hidden', 'true');
-  badge.append(arrow);
-  toggle.append(badge);
-  toggle.setAttribute('aria-controls', list.id);
-  toggle.setAttribute('aria-expanded', 'false');
-  for (const channel of sources) {
-    for (const entry of ordered.filter(entry => entry.song.source === channel)) {
-      list.append(searchVersionRow(entry, title));
-    }
+  item.className = 'track search-result';
+  const meta = versions.length > 1 ? song.artist : [song.artist, song.album].filter(Boolean).join(' · ');
+  const main = trackPlayButton(song, versions.length > 1 ? title : song.name, meta, () => playAt(enqueue(song)));
+  const sources = document.createElement('div');
+  sources.className = 'search-sources';
+  const displayedSources = new Set();
+  for (const { song: versionSong, version, short } of ordered) {
+    const { source } = versionSong;
+    if (displayedSources.has(source)) continue;
+    displayedSources.add(source);
+    const tooltip = [sourceLabels[source] || source, version, versionSong.preview ? '试听' : short ? '短版本' : ''].filter(Boolean).join(' · ');
+    const mark = sourceMarks[source] || source.slice(0, 2).toUpperCase();
+    sources.append(trackIconButton(mark, tooltip, `用${tooltip}播放《${versionSong.name}》`, 'source-button', () => playAt(enqueue(versionSong))));
   }
-  main.append(toggle);
-  item.append(main, list);
+  item.append(main, sources, trackActions(song));
   return item;
 }
 
@@ -584,12 +562,18 @@ function enqueue(song) {
 
 function insertNext(song) {
   const existing = queue.findIndex(track => track.key === song.key);
-  if (existing >= 0) {
-    showNotice(`《${song.name}》已在播放列表中`);
+  if (existing >= 0 && existing === currentIndex) {
+    showNotice(`《${song.name}》正在播放`);
     return;
+  }
+  if (existing >= 0) {
+    [song] = queue.splice(existing, 1);
+    if (existing < currentIndex) currentIndex--;
   }
   const insertAt = currentIndex >= 0 ? currentIndex + 1 : 0;
   queue.splice(insertAt, 0, song);
+  const priorityIndex = priorityTrackKeys.indexOf(song.key);
+  if (priorityIndex >= 0) priorityTrackKeys.splice(priorityIndex, 1);
   priorityTrackKeys.unshift(song.key);
   resetSequence();
   renderQueue();
@@ -636,7 +620,7 @@ function removeQueueItem(index) {
 }
 
 function renderQueue() {
-  $('queue').replaceChildren(...queue.map((track, index) => trackRow(track, 'queue', index)));
+  $('queue').replaceChildren(...queue.map((track, queueIndex) => trackRow(track, { queueIndex })));
   $('queue-empty').hidden = queue.length > 0;
   $('queue-count').textContent = queue.length ? `${queue.length} 首` : '';
   $('queue-actions').hidden = queue.length === 0;
@@ -1124,7 +1108,7 @@ async function refreshLibrary() {
     libraryData = updatedLibrary;
     favoriteKeys = new Set(libraryData.favorites.map(song => song.key));
     renderLibrary();
-    $('results').querySelectorAll('.favorite-track').forEach(updateFavoriteButton);
+    document.querySelectorAll('.favorite-track').forEach(updateFavoriteButton);
     renderRecommendationTracks();
   } catch (error) {
     if (currentUser === user && user && request === libraryRequest) showNotice(error.message, true);
@@ -1132,10 +1116,10 @@ async function refreshLibrary() {
 }
 
 function renderLibrary() {
-  $('favorites-list').replaceChildren(...libraryData.favorites.map(song => trackRow(song, 'favorite')));
+  $('favorites-list').replaceChildren(...libraryData.favorites.map(song => trackRow(song)));
   $('favorites-empty').hidden = libraryData.favorites.length > 0;
   renderPlaylists();
-  $('history-list').replaceChildren(...libraryData.history.map(item => trackRow(item.song, 'history')));
+  $('history-list').replaceChildren(...libraryData.history.map(item => trackRow(item.song)));
   $('history-empty').hidden = libraryData.history.length > 0;
   $('history-actions').hidden = libraryData.history.length === 0;
 }
@@ -1225,7 +1209,7 @@ function renderPlaylistDetail() {
   $('playlist-edit-bar').hidden = $('playlist-editor').hidden = !draft;
   $('playlist-edit-tracks').hidden = !draft || !tracks.length;
   if (draft) updatePlaylistEditor(draft);
-  $('playlist-tracks').replaceChildren(...tracks.map(song => draft ? editablePlaylistRow(song, draft) : trackRow(song, 'playlist')));
+  $('playlist-tracks').replaceChildren(...tracks.map(song => draft ? editablePlaylistRow(song, draft) : trackRow(song, { playlistId: playlist.id })));
   $('playlist-empty').hidden = !playlist || tracks.length > 0;
   renderPageTitle();
 }
@@ -1291,7 +1275,7 @@ async function loadRecommendations(batch = 0) {
 }
 
 function renderRecommendationTracks() {
-  $('recommendation-tracks').replaceChildren(...recommendationSongs.map(song => trackRow(song, 'recommendation')));
+  $('recommendation-tracks').replaceChildren(...recommendationSongs.map(song => trackRow(song)));
   $('play-recommendation').disabled = recommendationSongs.length === 0;
 }
 
@@ -1504,7 +1488,7 @@ $('playlist-name-form').addEventListener('submit', async event => {
     dialog.close();
     await refreshLibrary();
     if (currentScreen === startingScreen) {
-      if (fromPicker && $('playlist-dialog').open && songForPlaylist) {
+      if (fromPicker && $('playlist-dialog').open && playlistPick) {
         renderPlaylistPicker();
         await addSongToPlaylist(playlist.id);
       } else if (!fromPicker) {
@@ -1616,7 +1600,8 @@ $('playlist-delete-form').addEventListener('submit', async event => {
 
 function renderPlaylistPicker() {
   const list = $('playlist-picker-list');
-  list.replaceChildren(...libraryData.playlists.map(playlist => {
+  const playlists = libraryData.playlists.filter(playlist => playlist.id !== playlistPick?.playlistId);
+  list.replaceChildren(...playlists.map(playlist => {
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
@@ -1626,20 +1611,26 @@ function renderPlaylistPicker() {
     item.append(button);
     return item;
   }));
-  $('playlist-picker-empty').hidden = libraryData.playlists.length > 0;
+  const empty = $('playlist-picker-empty');
+  empty.textContent = playlistPick?.playlistId ? '暂无其他歌单，可以新建一个。' : '还没有歌单，请先创建一个。';
+  empty.hidden = playlists.length > 0;
 }
 
-async function openPlaylistPicker(song) {
-  songForPlaylist = song;
+async function openPlaylistPicker(song, playlistId) {
+  const pick = { song, playlistId };
+  playlistPick = pick;
   if (!libraryData.playlists.length) await refreshLibrary();
+  if (playlistPick !== pick) return;
   renderPlaylistPicker();
   $('playlist-dialog').showModal();
 }
 
 async function addSongToPlaylist(playlistId) {
-  if (!songForPlaylist) return;
+  const pick = playlistPick;
+  if (!pick || playlistId === pick.playlistId) return;
   try {
-    await api(`playlists/${playlistId}/tracks`, { song: songForPlaylist }, 'POST');
+    await api(`playlists/${playlistId}/tracks`, { song: pick.song }, 'POST');
+    if (playlistPick !== pick) return;
     $('playlist-dialog').close();
     await refreshLibrary();
     showNotice(`已加入歌单`);

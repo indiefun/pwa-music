@@ -8,11 +8,21 @@ import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { pipeline } from 'node:stream/promises';
+import { getRawAsset, isSea } from 'node:sea';
+
+const standalone = isSea();
+const appDirectory = dirname(fileURLToPath(import.meta.url));
+if (standalone) {
+  try {
+    process.loadEnvFile(join(appDirectory, '.env'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
 
 const passwordFromLegacyConfig = process.env.HOME_MUSIC_PASSWORD;
 const bootstrapUsername = process.env.HOME_MUSIC_ADMIN_USERNAME || 'admin';
 const bootstrapPassword = process.env.HOME_MUSIC_ADMIN_PASSWORD || passwordFromLegacyConfig;
-const appDirectory = dirname(fileURLToPath(import.meta.url));
 const databasePath = process.env.MUSIC_DB_PATH || join(appDirectory, 'data', 'music.sqlite');
 mkdirSync(dirname(databasePath), { recursive: true });
 const db = new DatabaseSync(databasePath);
@@ -187,7 +197,11 @@ const publicAssets = new Map(await Promise.all(Object.entries({
   '/icon-180.png': ['icon-180.png', 'image/png'],
   '/icon-192.png': ['icon-192.png', 'image/png'],
   '/icon-512.png': ['icon-512.png', 'image/png'],
-}).map(async ([route, [file, type]]) => [route, { type, body: await readFile(new URL(`./public/${file}`, import.meta.url)) }])));
+}).map(async ([route, [file, type]]) => {
+  const path = `public/${file}`;
+  const body = standalone ? Buffer.from(getRawAsset(path)) : await readFile(join(appDirectory, path));
+  return [route, { type, body }];
+})));
 const shellHash = createHash('sha256');
 for (const { body } of publicAssets.values()) shellHash.update(body);
 shellHash.update(publicAppOrigin);
@@ -1093,6 +1107,6 @@ const server = createServer(async (req, res) => {
 
 setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now()), 60 * 60 * 1000).unref();
 setInterval(() => db.prepare('DELETE FROM registration_limits WHERE expires_at <= ?').run(Date.now()), 60_000).unref();
-server.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0', () => {
+server.listen(Number(process.env.PORT || 3000), process.env.HOST || (standalone ? '127.0.0.1' : '0.0.0.0'), () => {
   console.log(`Home Music is listening on port ${server.address().port}`);
 });

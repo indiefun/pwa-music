@@ -1,0 +1,182 @@
+name: Build and release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and test the pinned dependency without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pwa-music-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.resolve.outputs.build }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      upstream: ${{ steps.resolve.outputs.upstream }}
+      upstream_release: ${{ steps.resolve.outputs.upstream_release }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      image: ${{ steps.resolve.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Select release and resolve upstream image
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: bash scripts/resolve-release.sh
+
+  smoke-compose:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      MUSIC_API_IMAGE: ${{ needs.resolve.outputs.upstream }}
+      MUSIC_APP_PORT: '0'
+      COMPOSE_PROJECT_NAME: pwa-music-smoke
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Test Compose and upstream search
+        shell: bash
+        run: |
+          export SMOKE_PASSWORD="$(openssl rand -hex 24)"
+          export HOME_MUSIC_ADMIN_USERNAME=smoke-admin HOME_MUSIC_ADMIN_PASSWORD="$SMOKE_PASSWORD"
+          node --check server.mjs
+          node --check public/app.js
+          node --check public/sw.js
+          docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.example up -d --build --wait --wait-timeout 90
+          node scripts/smoke.mjs "http://$(docker compose port music-app 3000)" upstream
+      - name: Remove test containers
+        if: always()
+        run: docker compose down --volumes
+
+  executables:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-amd64
+          - runner: ubuntu-24.04
+            platform: linux-amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+          - runner: macos-15
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - name: Build and test standalone executable
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          UPSTREAM_IMAGE: ${{ needs.resolve.outputs.upstream }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const arch = { x64: 'amd64', arm64: 'arm64' }[process.arch];
+          const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
+          assert.equal(`${os}-${arch}`, process.env.PLATFORM, 'Unexpected runner platform');
+          JS
+          node scripts/build-executable.mjs dist/standalone
+          executable=pwa-music
+          if [[ "$RUNNER_OS" == Windows ]]; then executable=pwa-music.exe; fi
+          SMOKE_PASSWORD="$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')" \
+            node scripts/smoke.mjs "dist/standalone/$executable"
+          cp docs/STANDALONE.md dist/standalone/README.md
+          cp docs/PRIVACY.md dist/standalone/PRIVACY.md
+          printf '%s\n' "$UPSTREAM_IMAGE" > dist/standalone/UPSTREAM_IMAGE.txt
+          rm dist/standalone/sea-config.json
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            (cd dist/standalone && 7z a "../pwa-music-$PLATFORM.zip" .)
+          else
+            tar -czf "dist/pwa-music-$PLATFORM.tar.gz" -C dist/standalone .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/pwa-music-*
+          if-no-files-found: error
+
+  publish:
+    needs: [resolve, smoke-compose, executables]
+    if: needs.resolve.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+      UPSTREAM_IMAGE: ${{ needs.resolve.outputs.upstream }}
+      UPSTREAM_RELEASE: ${{ needs.resolve.outputs.upstream_release }}
+      APP_IMAGE: ${{ needs.resolve.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist/release
+          merge-multiple: true
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish versioned Docker image
+        id: docker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.APP_IMAGE }}:${{ env.RELEASE_TAG }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
+      - name: Verify published image architectures
+        env:
+          APP_DIGEST: ${{ steps.docker.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "$APP_IMAGE@$APP_DIGEST" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+              (index("amd64") != null and index("arm64") != null)'
+      - name: Assemble the Compose bundle and publish GitHub Release
+        env:
+          APP_DIGEST: ${{ steps.docker.outputs.digest }}
+        run: bash scripts/publish-release.sh
