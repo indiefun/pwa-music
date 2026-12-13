@@ -90,7 +90,9 @@ docker compose start music-app
 
 先用几首可播放的歌曲验证搜索、歌词和拖动进度。再从 iPhone 主屏幕打开，加入三首歌，验证锁屏连播、控制中心切歌和蓝牙耳机按键。Service Worker 缓存页面资源，音乐和歌词需要联网。
 
-## 隐私与第三方内容
+## 许可证、隐私与第三方内容
+
+家听源代码采用 GNU Affero General Public License v3.0（`AGPL-3.0-only`）。对外提供修改版服务时，请在服务中向用户提供对应源码的获取方式。 [许可证全文](LICENSE)
 
 自托管实例保存的账号数据、音源请求和清理方式见 [隐私说明](docs/PRIVACY.md)。
 

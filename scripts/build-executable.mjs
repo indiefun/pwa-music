@@ -35,5 +35,6 @@ if (process.platform === 'darwin') run('codesign', ['--force', '--sign', '-', ex
 const nodeDirectory = dirname(process.execPath);
 const license = join(process.platform === 'win32' ? nodeDirectory : dirname(nodeDirectory), 'LICENSE');
 copyFileSync(license, join(output, 'NODE-LICENSE.txt'));
+copyFileSync(join(root, 'LICENSE'), join(output, 'LICENSE'));
 copyFileSync(join(root, 'public/vendor/qrcode.LICENSE.txt'), join(output, 'QRCODE-LICENSE.txt'));
 copyFileSync(join(root, '.env.example'), join(output, '.env.example'));

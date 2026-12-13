@@ -18,7 +18,7 @@ const compose = source.replace('    build: .', () => '    image: ' + process.env
   .replace(upstreamPin, () => '${MUSIC_API_IMAGE:-' + process.env.UPSTREAM_IMAGE + '}');
 writeFileSync('dist/compose/compose.yaml', compose);
 JS
-cp .env.example README.md "$bundle/"
+cp .env.example README.md LICENSE "$bundle/"
 mkdir -p "$bundle/docs"
 cp docs/PROJECT.md docs/STANDALONE.md docs/PRIVACY.md "$bundle/docs/"
 mkdir -p "$bundle/public/vendor"
@@ -39,7 +39,7 @@ cat > dist/release-notes.md <<EOF
 - 家听（Linux amd64、arm64）：\`$app_ref\`
 - go-music-api：\`$UPSTREAM_IMAGE\`
 - [go-music-api $UPSTREAM_RELEASE 更新记录](https://github.com/guohuiyuan/go-music-api/releases/tag/$UPSTREAM_RELEASE)
-- 家听源码提交：\`$GITHUB_SHA\`
+- [家听对应源码（AGPL-3.0）](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)
 EOF
 
 draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
