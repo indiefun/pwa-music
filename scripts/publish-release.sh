@@ -27,12 +27,29 @@ docker compose -f "$bundle/compose.yaml" --env-file "$bundle/.env.example" confi
 tar -czf dist/release/pwa-music-compose.tar.gz -C "$bundle" .
 (cd dist/release && sha256sum pwa-music-* > SHA256SUMS.txt)
 
+verify=$(mktemp -d)
+compose_test() { docker compose --project-name pwa-music-release-test --env-file "$verify/.env.example" -f "$verify/compose.yaml" "$@"; }
+cleanup() {
+  if [[ -f "$verify/compose.yaml" ]]; then compose_test down --volumes; fi
+  rm -rf "$verify"
+}
+trap cleanup EXIT
+tar -xzf dist/release/pwa-music-compose.tar.gz -C "$verify"
+export SMOKE_PASSWORD
+SMOKE_PASSWORD=$(openssl rand -hex 24)
+export HOME_MUSIC_ADMIN_USERNAME=smoke-admin HOME_MUSIC_ADMIN_PASSWORD="$SMOKE_PASSWORD"
+export MUSIC_APP_PORT=0
+compose_test pull
+compose_test up -d --no-build --wait --wait-timeout 90
+node scripts/smoke.mjs "http://$(compose_test port music-app 3000)" upstream
+
 cat > dist/release-notes.md <<EOF
 ## 安装包
 
 - \`pwa-music-compose.tar.gz\` 含 Compose、环境配置示例和部署说明，锁定家听及 go-music-api 镜像。
 - \`pwa-music-windows-amd64.zip\`、\`pwa-music-linux-*.tar.gz\` 和 \`pwa-music-macos-arm64.tar.gz\` 含无需另装 Node.js 的可执行程序。运行时需要连接 go-music-api。
 - \`SHA256SUMS.txt\` 用于校验下载文件。
+- [Docker Compose 私有部署步骤](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#用-docker-compose-私有部署)
 
 ## 镜像
 

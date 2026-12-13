@@ -4,24 +4,32 @@
 
 ## 用 Docker Compose 私有部署
 
-在 [Releases](https://github.com/indiefun/pwa-music/releases) 下载 `pwa-music-compose.tar.gz`，解压到一个长期使用的目录。包内的 `compose.yaml` 已指向该版本的家听和 go-music-api 镜像摘要。主机需要 Docker Engine 或 Docker Desktop，以及 Docker Compose v2。家听镜像覆盖 Linux amd64 和 arm64。
+主机需要 Docker Engine 或 Docker Desktop，以及 Docker Compose v2（运行 `docker compose version` 检查）。预构建容器支持 Linux amd64 和 arm64。部署时需要访问 GitHub Container Registry（家听镜像）和 Docker Hub（go-music-api 镜像）。
 
-如果 GHCR 上的 `pwa-music` 包是私有的，先用有权访问该包的 GitHub 账号登录。密码提示处输入带 `read:packages` 权限的 personal access token（classic）。公开包可直接拉取。 [GitHub Container Registry 登录说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+从 [正式发布页](https://github.com/indiefun/pwa-music/releases/latest) 下载同一版本的 `pwa-music-compose.tar.gz` 和 `SHA256SUMS.txt`。在下载目录执行以下命令，校验通过后把包解压到长期使用的目录。包内的 `compose.yaml` 锁定家听和 go-music-api 的镜像摘要。
 
 ```sh
-docker login ghcr.io -u YOUR_GITHUB_USERNAME
+sha256sum --check --ignore-missing SHA256SUMS.txt
+mkdir pwa-music
+tar -xzf pwa-music-compose.tar.gz -C pwa-music
+cd pwa-music
+cp .env.example .env
 ```
 
-把 `.env.example` 复制为 `.env`，首次启动前填写管理员账户和至少 8 个字符的密码。可通过 `MUSIC_APP_PORT` 修改宿主机端口，默认是 `3000`。示例文件把注册所需配置留给部署者，站点首次启动时注册关闭。
+在 PowerShell 可以用 `Get-FileHash .\pwa-music-compose.tar.gz -Algorithm SHA256` 与校验文件中的对应行比较。解压后用 `Copy-Item .env.example .env` 复制配置。macOS 可用 `shasum -a 256 pwa-music-compose.tar.gz` 计算摘要。
+
+编辑 `.env`，填写 `HOME_MUSIC_ADMIN_USERNAME` 和 `HOME_MUSIC_ADMIN_PASSWORD`。首次启动会创建管理员，密码至少 8 个字符，注册默认关闭。默认宿主机端口是 `3000`，端口冲突时可用 `MUSIC_APP_PORT` 修改。保存后在同一目录启动。
 
 ```sh
-cp .env.example .env
+docker compose config --quiet
 docker compose pull
 docker compose up -d --wait
 docker compose ps
 ```
 
-在 PowerShell 可用 `Copy-Item .env.example .env` 代替 `cp`。在当前电脑打开 `http://localhost:3000`，登录后进入播放器。go-music-api 通过 Compose 网络供家听访问，只有家听的回环地址端口映射到宿主机。
+在 Docker 所在电脑打开 `http://localhost:3000`，使用初始化账号登录。`/healthz` 应返回 `{"ok":true}`。如果部署在远程服务器，可以先从自己的电脑运行 `ssh -N -L 127.0.0.1:13000:127.0.0.1:3000 user@your-server`，再访问 `http://localhost:13000`。应用只监听宿主机的回环地址，go-music-api 通过 Compose 内部网络访问。
+
+如果启动失败，可用 `docker compose logs --tail 100 music-app go-music-api` 查看原因。若镜像拉取超时，先分别确认主机到 `ghcr.io` 和 `registry-1.docker.io` 的连通性。公开镜像可匿名拉取，使用私有镜像时须先在对应仓库登录。
 
 ### 从源码构建
 
@@ -33,11 +41,11 @@ docker compose up -d --build --wait
 
 搜索结果来自 `MUSIC_SOURCES` 中启用的音源。播放器默认请求标准音质，以提高移动浏览器兼容性。个别曲目受到地区、平台登录或试听限制。
 
-### 用域名和 Tunnel 访问
+### 用 HTTPS 域名访问
 
 1. 在 `.env` 设置 `COOKIE_SECURE=1` 和 `PUBLIC_APP_URL=https://music.example.com`，换成自己的域名。
-2. 如果 `cloudflared` 在宿主机运行，在 Cloudflare Tunnel 添加该域名，服务 URL 填 `http://127.0.0.1:3000`。回环端口只接受可信本机代理时，可设置 `TRUST_CLOUDFLARE=1`，按真实访客 IP 做注册限流。
-3. 运行 `docker compose up -d --wait`。在 iPhone Safari 打开 HTTPS 域名，点「分享 → 添加到主屏幕」，然后从桌面图标打开并登录。
+2. 选用宿主机上的 Cloudflare Tunnel 或 Caddy。用 Tunnel 时，在 Cloudflare 配置公开主机名，服务 URL 填 `http://127.0.0.1:3000`。仅在回环端口只接收可信 Cloudflare 代理请求时设置 `TRUST_CLOUDFLARE=1`，按访客 IP 做注册限流。用 Caddy 直连时，把域名解析到主机，开放网关的 TCP 80 和 443，使用下方 Caddyfile。
+3. 运行 `docker compose up -d --wait`，从外部访问 `https://music.example.com/healthz`，再打开首页登录。在 iPhone Safari 点「分享 → 添加到主屏幕」，可从桌面图标打开。
 
 电脑端右上角的「手机扫码」可打开首页二维码。若电脑通过本机地址访问，可以在 `.env` 设置 `PUBLIC_APP_URL=https://music.example.com`，让二维码使用手机能访问的公开域名。留空时使用浏览器当前站点地址。二维码由浏览器通过内置的 [QR Code Generator](https://www.npmjs.com/package/qrcode-generator/v/2.0.4) 生成。
 
@@ -48,6 +56,8 @@ music.example.com {
     reverse_proxy 127.0.0.1:3000
 }
 ```
+
+上面的代理目标使用默认应用端口。若改了 `MUSIC_APP_PORT`，同步修改代理配置。中国大陆服务器对外提供网站服务时，按部署地和云服务商要求办理备案。
 
 ### 升级与回退
 
