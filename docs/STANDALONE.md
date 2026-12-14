@@ -20,4 +20,6 @@ docker run -d --name home-music-api --restart unless-stopped -p 127.0.0.1:8080:8
 
 浏览器访问 `http://localhost:3000`。通过 `PORT` 可改监听端口。用本机 HTTPS 反向代理或 Cloudflare Tunnel 对外访问时，将 `COOKIE_SECURE` 设成 `1`，并将代理指向 `http://127.0.0.1:3000`。
 
+需要沿用程序默认音源时，省略 `MUSIC_SOURCES`。从旧版升级并保留原 `.env` 的用户，可以注释掉原有的四音源设置，再重启程序。自定义列表可填写逗号分隔的渠道代码，例如 `MUSIC_SOURCES=netease,qq,kuwo,kugou,migu`。
+
 SQLite 文件默认在可执行程序旁的 `data/music.sqlite`。升级前停掉程序并备份 `data/`，保留原来的 `.env`。使用 `MUSIC_DB_PATH` 可以把数据库放到单独目录。通过 `SHA256SUMS.txt` 可校验下载的压缩包。macOS 包使用临时签名，Windows 包采用未签名的可执行文件。

@@ -94,6 +94,12 @@ docker compose start music-app
 
 ## 音源配置和验证
 
+家听默认启用网易云、QQ 音乐、酷我、酷狗、咪咕、千千音乐、JOOX、B 站、5sing 和 Jamendo。B 站搜索的是视频音频，5sing 可搜到翻唱和伴奏，Jamendo 以独立音乐为主。搜索结果和播放权限受部署地区、音源接口和具体曲目影响。
+
+汽水（`soda`）、Apple Music（`apple`）和 Spotify（`spotify`）可以手动启用。可用性取决于账号、地区和上游接口，部分结果只提供试听。用 `MUSIC_SOURCES` 设置完整的逗号分隔列表时，家听会使用指定列表。各渠道的能力见 [go-music-api 支持平台](https://github.com/guohuiyuan/go-music-api#支持平台)。
+
+从旧版升级时，若 `.env` 里还写着 `MUSIC_SOURCES=netease,qq,kuwo,kugou`，请删除或注释这一行以使用新版默认值。如果有自定义列表，可以直接加上 `migu` 并保留所需的其他渠道。Compose 部署需运行 `docker compose up -d --wait` 重新应用配置，独立程序需重启。
+
 在 `.env` 设置 `MUSIC_DIRECT_ORIGINS` 可启用音源直连，多个允许的 HTTPS 音频源地址用逗号分隔，例如 `https://freetyst.nf.migu.cn,https://ws.stream.qqmusic.qq.com,https://kw-er.kuwo.cn,https://*.music.126.net`。家听负责认证和解析播放地址，浏览器先尝试直连原音源及匹配到的其他音源，之后才使用家听代理。站点保留 `Referrer-Policy: no-referrer`，播放器使用普通 `<audio>` 请求。
 
 如需手动覆盖 go-music-api 版本，可以在 `.env` 设置 `MUSIC_API_IMAGE` 后运行 `docker compose pull go-music-api` 和 `docker compose up -d --wait`。接口映射集中在 `server.mjs`。

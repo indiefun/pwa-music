@@ -10,7 +10,7 @@ services:
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       MUSIC_DB_PATH: /data/music.sqlite
       MUSIC_API_URL: http://go-music-api:8080
-      MUSIC_SOURCES: ${MUSIC_SOURCES:-netease,qq,kuwo,kugou}
+      MUSIC_SOURCES: ${MUSIC_SOURCES:-}
       MUSIC_DIRECT_ORIGINS: ${MUSIC_DIRECT_ORIGINS:-}
     volumes:
       - music-data:/data

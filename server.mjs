@@ -157,7 +157,8 @@ if (!usersExist) {
 
 const upstream = new URL(process.env.MUSIC_API_URL || 'http://127.0.0.1:8080');
 if (!['http:', 'https:'].includes(upstream.protocol)) throw new Error('MUSIC_API_URL must use HTTP or HTTPS.');
-const sources = [...new Set((process.env.MUSIC_SOURCES || 'netease,qq,kuwo,kugou').split(',').map(s => s.trim()).filter(s => /^[a-z0-9_]+$/.test(s)))];
+const defaultSources = 'netease,qq,kuwo,kugou,migu,qianqian,joox,bilibili,fivesing,jamendo';
+const sources = [...new Set((process.env.MUSIC_SOURCES?.trim() || defaultSources).split(',').map(s => s.trim()).filter(s => /^[a-z0-9_]+$/.test(s)))];
 if (!sources.length) throw new Error('Set MUSIC_SOURCES to one or more source names.');
 const directAudioOrigins = new Set((process.env.MUSIC_DIRECT_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean));
 const directAudioSuffixes = [];
@@ -676,7 +677,7 @@ async function playbackAlternatives(req, res) {
   for (const query of queries) {
     if (timeout.aborted) break;
     try {
-      const results = await fetchSongs(query, allowedSources, timeout);
+      const results = (await searchAllSources(query, allowedSources, timeout)).flat();
       for (const match of results) {
         if (normalizeTrackLabel(match.name) !== title || normalizeTrackArtists(match.artist) !== artists || match.preview || !match.duration) continue;
         if (knownDuration ? Math.abs(duration - match.duration) > tolerance : match.duration <= 60) continue;
@@ -703,8 +704,9 @@ async function search(req, res, url, userId) {
   if (!q || q.length > 100 || /^https?:\/\//i.test(q)) return json(res, 400, { error: '请输入 1–100 字的歌名或歌手。' });
   if (selected && !sources.includes(selected)) return json(res, 400, { error: '不支持这个音源。' });
   const allowedSources = selected ? [selected] : sources;
-  const unique = await fetchSongs(q, allowedSources, req.musicSignal);
-  const grouped = allowedSources.map(source => unique.filter(song => song.source === source));
+  const grouped = selected
+    ? [await fetchSongs(q, allowedSources, req.musicSignal)]
+    : await searchAllSources(q, allowedSources, req.musicSignal);
   const songs = [];
   for (let i = 0; songs.length < 60 && grouped.some(group => i < group.length); i++) {
     for (const group of grouped) if (group[i] && songs.length < 60) songs.push(group[i]);
@@ -716,6 +718,14 @@ async function search(req, res, url, userId) {
     (SELECT rowid FROM search_history WHERE user_id = ? ORDER BY last_searched_at DESC, rowid DESC LIMIT 20)`)
     .run(userId, userId);
   return json(res, 200, { songs });
+}
+
+async function searchAllSources(q, allowedSources, signal) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  const results = await Promise.allSettled(allowedSources.map(source => fetchSongs(q, [source], deadline)));
+  signal.throwIfAborted();
+  if (results.every(result => result.status === 'rejected')) throw results[0].reason;
+  return results.map(result => result.status === 'fulfilled' ? result.value : []);
 }
 
 function trackURL(path, token) {

@@ -34,7 +34,9 @@ async function check(base) {
   await login.arrayBuffer();
   const session = await request('/api/session', { headers: { Cookie: cookie } });
   assert.equal(session.status, 200);
-  assert.equal((await session.json()).user.role, 'admin');
+  const { user, sources } = await session.json();
+  assert.equal(user.role, 'admin');
+  assert.deepEqual(sources, ['netease', 'qq', 'kuwo', 'kugou', 'migu', 'qianqian', 'joox', 'bilibili', 'fivesing', 'jamendo']);
   if (mode === 'upstream') {
     const search = await request('/api/search?q=Hello', { headers: { Cookie: cookie } });
     assert.equal(search.status, 200, 'Search works through the pinned upstream.');

@@ -10,8 +10,8 @@ const playerPanels = {
 };
 let activePlayerPanel;
 const icon = '/icon-192.png';
-const sourceLabels = { netease: '网易云', qq: 'QQ 音乐', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', soda: '汽水', apple: 'Apple Music', spotify: 'Spotify', jamendo: 'Jamendo', bilibili: 'B 站' };
-const sourceMarks = { netease: '云', qq: 'QQ', kuwo: '我', kugou: '狗', migu: '咪', soda: '汽', apple: 'AM', spotify: 'SP', jamendo: 'J', bilibili: 'B' };
+const sourceLabels = { netease: '网易云', qq: 'QQ 音乐', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', qianqian: '千千音乐', joox: 'JOOX', bilibili: 'B 站', fivesing: '5sing', jamendo: 'Jamendo', soda: '汽水', apple: 'Apple Music', spotify: 'Spotify' };
+const sourceMarks = { netease: '云', qq: 'QQ', kuwo: '我', kugou: '狗', migu: '咪', qianqian: '千', joox: 'JX', bilibili: 'B', fivesing: '5', jamendo: 'J', soda: '汽', apple: 'AM', spotify: 'SP' };
 const roleLabels = { admin: '系统管理员', user: '普通用户' };
 const queue = [];
 let recommendationRun;
