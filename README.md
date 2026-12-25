@@ -82,6 +82,21 @@ docker compose start music-app
 
 注册接口限制每个 IP（IPv6 按 /64 前缀）10 分钟内最多提交 8 次。通过 Cloudflare Tunnel 部署且应用端口仅允许可信的本机连接时，在 `.env` 设置 `TRUST_CLOUDFLARE=1`，按 Cloudflare 提供的访客 IP 限流。其他环境默认使用直连地址。
 
+## 外部设备授权
+
+登录后打开「我的 → 账户设置 → 外部设备授权」，生成令牌并复制到控制服务。每个账户有一个长期有效的令牌，完整值仅在生成或重置时显示。退出网页后授权仍有效。重置、撤销或停用账户会使旧令牌在后续请求中失效。重新启用账户后需要重新生成。
+
+控制服务通过 HTTPS 向家听发送请求，在请求头中设置 `Authorization: Bearer <设备令牌>`。令牌仅授权以下操作，沿用网页播放器的接口和响应格式。
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /api/search?q=关键词` | 返回 `songs`，支持可选的 `source`，搜索词计入所属账户的搜索历史 |
+| `POST /api/playback/alternatives` | 发送 JSON `{"song": ...}`，其中 `song` 为搜索返回的完整曲目对象，获取同曲其他音源 |
+| `GET /api/stream?track=曲目标识&direct=1` | 启用直连且音源域名获准时返回 307，无法直连时返回 404 |
+| `GET/HEAD /api/stream?track=曲目标识` | 代理音频或读取响应头，支持 Range 请求 |
+
+`track` 填写搜索结果的 `song.token`。设备令牌只用于家听请求头。控制服务处理 307 时应手动读取 Location，向音源发起独立请求，以免转发家听凭据。备用音源的选择和播放失败重试由客户端负责。
+
 ## GitHub Actions 与发布
 
 - **正式版**由 `vX.Y.Z` tag 触发，例如 `git tag v0.1.0` 后运行 `git push origin v0.1.0`。正式版使用源码 `compose.yaml` 中固定的 go-music-api 镜像。
