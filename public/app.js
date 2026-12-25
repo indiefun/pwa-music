@@ -1797,6 +1797,70 @@ $('create-user-form').addEventListener('submit', async event => {
   finally { submit.disabled = false; }
 });
 
+const integrationDialog = $('integration-dialog');
+let integrationRequest;
+
+function clearIntegrationDetails() {
+  $('integration-value').value = '';
+  $('integration-secret').hidden = true;
+  $('integration-details').textContent = '';
+  $('integration-status').textContent = '';
+  $('integration-actions').hidden = true;
+  $('create-integration').hidden = true;
+}
+
+async function updateIntegration(method) {
+  const request = new AbortController();
+  integrationRequest = request;
+  clearIntegrationDetails();
+  $('integration-status').textContent = '正在读取授权状态…';
+  try {
+    const { token, value } = await api('account/integration-token', undefined, method, request.signal);
+    if (request.signal.aborted || !integrationDialog.open) return;
+    $('integration-status').textContent = method === 'DELETE' ? '已撤销授权。' : '';
+    $('create-integration').hidden = Boolean(token);
+    if (!token) return;
+    const created = new Date(token.createdAt).toLocaleString();
+    const used = token.lastUsedAt ? `上次使用于 ${new Date(token.lastUsedAt).toLocaleString()}` : '尚未使用';
+    $('integration-details').textContent = `尾号 …${token.hint}，创建于 ${created}。${used}。`;
+    $('integration-actions').hidden = false;
+    if (value) {
+      $('integration-value').value = value;
+      $('integration-secret').hidden = false;
+    }
+  } catch (error) {
+    if (!request.signal.aborted) $('integration-status').textContent = error.message;
+  }
+}
+
+$('open-integration').addEventListener('click', () => {
+  integrationDialog.showModal();
+  void updateIntegration('GET');
+});
+$('close-integration').addEventListener('click', () => integrationDialog.close());
+integrationDialog.addEventListener('close', () => {
+  integrationRequest?.abort();
+  clearIntegrationDetails();
+});
+$('create-integration').addEventListener('click', () => updateIntegration('POST'));
+$('reset-integration').addEventListener('click', () => {
+  if (confirm('重置后旧令牌立即失效，所有设备都需要更新令牌。继续吗？')) void updateIntegration('PUT');
+});
+$('revoke-integration').addEventListener('click', () => {
+  if (confirm('撤销后，使用此令牌的设备将失去访问权限。继续吗？')) void updateIntegration('DELETE');
+});
+$('copy-integration').addEventListener('click', async () => {
+  const input = $('integration-value');
+  try {
+    await navigator.clipboard.writeText(input.value);
+    $('integration-status').textContent = '令牌已复制。';
+  } catch {
+    input.focus();
+    input.select();
+    $('integration-status').textContent = '请复制已选中的令牌。';
+  }
+});
+
 $('change-password').addEventListener('click', () => {
   $('password-status').textContent = '';
   $('password-dialog').showModal();

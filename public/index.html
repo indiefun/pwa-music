@@ -189,6 +189,7 @@
               <div class="settings-row"><span>角色</span><strong id="settings-role"></strong></div>
             </div>
             <div class="settings-group">
+              <button type="button" class="settings-row" id="open-integration">外部设备授权<span class="chevron" aria-hidden="true"></span></button>
               <button type="button" class="settings-row" id="change-password">修改密码<span class="chevron" aria-hidden="true"></span></button>
               <button type="button" class="settings-row destructive" id="logout">退出登录</button>
             </div>
@@ -339,6 +340,26 @@
       </div>
       <p id="playlist-delete-status" class="status" role="status"></p>
     </form>
+  </dialog>
+  <dialog id="integration-dialog" class="playlist-dialog" aria-labelledby="integration-title">
+    <div class="admin-form">
+      <div class="page-title-row"><h2 id="integration-title">外部设备授权</h2><button type="button" id="close-integration" class="text-button">关闭</button></div>
+      <p class="status">设备令牌可用于搜歌、查找备用音源和播放。每个账户可生成一个长期有效的令牌。</p>
+      <p id="integration-details" class="status"></p>
+      <div id="integration-secret" hidden>
+        <label for="integration-value">完整令牌仅显示一次，请现在复制。</label>
+        <div class="invite-code-row">
+          <input id="integration-value" readonly autocomplete="off" spellcheck="false">
+          <button type="button" class="text-button" id="copy-integration">复制</button>
+        </div>
+      </div>
+      <button type="button" id="create-integration" class="primary" hidden>生成令牌</button>
+      <div class="page-title-row" id="integration-actions" hidden>
+        <button type="button" id="reset-integration" class="text-button">重置令牌</button>
+        <button type="button" id="revoke-integration" class="text-button destructive">撤销授权</button>
+      </div>
+      <p id="integration-status" class="status" role="status"></p>
+    </div>
   </dialog>
   <dialog id="password-dialog" class="playlist-dialog" aria-labelledby="password-title">
     <form id="password-form" class="admin-form">

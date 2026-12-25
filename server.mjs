@@ -50,6 +50,16 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+  CREATE TABLE IF NOT EXISTS integration_tokens (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    hint TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE TRIGGER IF NOT EXISTS revoke_integration_on_disable
+    AFTER UPDATE OF active ON users WHEN NEW.active = 0
+    BEGIN DELETE FROM integration_tokens WHERE user_id = NEW.id; END;
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -274,6 +284,49 @@ function createSession(userId) {
 
 function issueSession(userId, res) {
   setSessionCookie(res, createSession(userId), sessionAge);
+}
+
+function manageIntegrationToken(req, res, userId) {
+  if (req.method === 'GET') {
+    const token = db.prepare(`SELECT hint, created_at AS createdAt, last_used_at AS lastUsedAt
+      FROM integration_tokens WHERE user_id = ?`).get(userId);
+    return json(res, 200, { token: token ?? null });
+  }
+  if (req.method === 'DELETE') {
+    db.prepare('DELETE FROM integration_tokens WHERE user_id = ?').run(userId);
+    return json(res, 200, { token: null });
+  }
+  if (!['POST', 'PUT'].includes(req.method)) return json(res, 405, { error: '不支持此操作。' });
+
+  const creating = req.method === 'POST';
+  const value = 'jt_' + randomBytes(32).toString('base64url');
+  const hint = value.slice(-6);
+  const createdAt = Date.now();
+  const statement = creating
+    ? `INSERT INTO integration_tokens (token_hash, hint, created_at, user_id) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO NOTHING`
+    : `UPDATE integration_tokens SET token_hash = ?, hint = ?, created_at = ?, last_used_at = NULL WHERE user_id = ?`;
+  const { changes } = db.prepare(statement).run(hashToken(value), hint, createdAt, userId);
+  if (!changes) return json(res, 409, { error: '授权状态已变化，请重新打开外部设备授权。' });
+  return json(res, creating ? 201 : 200, { token: { hint, createdAt, lastUsedAt: null }, value });
+}
+
+function authorizeMusicRequest(req, res, route) {
+  const match = /^Bearer (jt_[A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization);
+  const digest = match && hashToken(match[1]);
+  const token = digest && db.prepare(`SELECT t.user_id, t.last_used_at FROM integration_tokens t
+    JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND u.active = 1`).get(digest);
+  if (!token) return json(res, 401, { error: '设备令牌无效或已撤销。' });
+  const allowed = (req.method === 'GET' && route === '/api/search') ||
+    (req.method === 'POST' && route === '/api/playback/alternatives') ||
+    (['GET', 'HEAD'].includes(req.method) && route === '/api/stream');
+  if (!allowed) return json(res, 403, { error: '设备令牌仅可用于搜索和播放。' });
+  const now = Date.now();
+  // Range requests for one track can arrive in bursts.
+  if (!token.last_used_at || now - token.last_used_at >= 60_000) {
+    db.prepare('UPDATE integration_tokens SET last_used_at = ? WHERE token_hash = ?').run(now, digest);
+  }
+  return { id: token.user_id };
 }
 
 async function readJSON(req, limit = 65_536) {
@@ -780,6 +833,10 @@ function streamAudio(req, res, target) {
     }
     if (!contentType) outgoing['content-type'] = 'application/octet-stream';
     res.writeHead(response.statusCode, outgoing);
+    if (req.method === 'HEAD') {
+      response.destroy();
+      return res.end();
+    }
     try { await pipeline(response, res); } catch { /* The peer closed the audio request. */ }
   });
   const connectTimer = setTimeout(() => stream.destroy(new Error('Music API stream timed out')), 22_000);
@@ -845,8 +902,11 @@ async function handleApi(req, res, url) {
     setSessionCookie(res, '', 0);
     return json(res, 200, { ok: true });
   }
-  const user = requireUser(req, res, route.startsWith('/api/admin/'));
+  const user = /^Bearer\b/i.test(req.headers.authorization || '')
+    ? authorizeMusicRequest(req, res, route)
+    : requireUser(req, res, route.startsWith('/api/admin/'));
   if (!user) return;
+  if (route === '/api/account/integration-token') return manageIntegrationToken(req, res, user.id);
   if (isGet && route === '/api/session') return json(res, 200, { user, sources, directAudio });
   if (isGet && route === '/api/library') return json(res, 200, getLibrary(user.id));
   if (isGet && route === '/api/search') return await search(req, res, url, user.id);
